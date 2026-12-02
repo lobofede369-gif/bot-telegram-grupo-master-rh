@@ -278,10 +278,12 @@ TELEGRAM_BOT_TOKEN=x FABLEAI_API_KEY=x SANTIAGO_TELEGRAM_ID=1 \
 - `GET /health` responde 200 `ok`: sirve para el ping de UptimeRobot
   que mantiene despierto el servicio gratis de Render (se duerme a los
   15 minutos sin tráfico). Ese mismo ping es el reloj del resumen
-  nocturno: entre las 21:00 y las 21:05 (hora de Ciudad de México, se
+  nocturno: entre las 21:00 y las 21:30 (hora de Ciudad de México, se
   cambia con `RESUMEN_HOUR`) el bot le manda el resumen del día a
   Santiago, una sola vez (la fecha queda guardada en `meta` para no
-  repetirlo aunque se reinicie el servicio).
+  repetirlo aunque se reinicie el servicio). La ventana es de 30
+  minutos porque el ping de UptimeRobot es cada 5 minutos y con una
+  ventana de 5 minutos podía no caer nunca dentro de ella.
 - El bot no contesta a desconocidos ni a candidatos. Si un reclutador
   cambia de teléfono, su ID de Telegram no cambia: sigue registrado.
 - Si FableAI se queda sin crédito, las preguntas libres fallan con aviso;

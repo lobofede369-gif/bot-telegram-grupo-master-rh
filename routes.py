@@ -75,11 +75,16 @@ _RUTA_FUERTE = (
 # (NIDEC $48), no una ruta. Solo se trata como ruta si además hay
 # un lugar con dato verificado (ver tiene_dato_ruta).
 _EMPRESAS = {
-    "CEDIS": ("cedis", "soriana", "human element"),
+    "CEDIS": ("cedis", "human element"),
     "NIDEC": ("nidec",),
     "PCN": ("pcn",),
     "PIASA": ("piasa", "kronos"),
 }
+
+# "Soriana" es el nombre de la planta de CEDIS, pero también es parte
+# de nombres de paradas de PCN ("Soriana Sendero"): solo cuenta como
+# CEDIS si no hay otra empresa mencionada.
+_SORIANA_CEDIS = ("soriana",)
 
 TEXTO_SIN_EMPRESA = (
     "¿Para qué empresa es la ruta? Dime la empresa y la colonia o "
@@ -105,7 +110,11 @@ def detectar_empresa(texto: str) -> str | None:
         nombre for nombre, claves in _EMPRESAS.items()
         if any(c in t for c in claves)
     ]
-    return encontradas[0] if len(encontradas) == 1 else None
+    if len(encontradas) == 1:
+        return encontradas[0]
+    if not encontradas and any(c in t for c in _SORIANA_CEDIS):
+        return "CEDIS"
+    return None
 
 
 def _alias_en_texto(alias: str, texto_n: str) -> bool:

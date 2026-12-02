@@ -22,12 +22,20 @@ Backend:
 import json
 import logging
 import os
+import threading
 
 import httpx
 
 import config
 
 logger = logging.getLogger(__name__)
+
+# Candado para las operaciones de lectura-modificación-escritura
+# (save_draft, set_training_step, ...): python-telegram-bot procesa
+# updates en paralelo y dos guardados simultáneos sin candado pueden
+# pisarse y perder datos. Es reentrante: las funciones públicas se
+# llaman entre sí (save_draft -> load_collection + save_collection).
+_STORE_LOCK = threading.RLock()
 
 # Colección -> archivo JSON local (se lee de config en cada llamada para
 # que los tests puedan apuntar a un directorio temporal).
@@ -119,14 +127,25 @@ class SupabaseBackend:
         }
 
     def _rows(self, table: str) -> list[dict]:
-        resp = self._client.get(
-            f"{self.url}/rest/v1/{table}",
-            params={"select": "*", "limit": 1000},
-            headers=self._headers(),
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        return data if isinstance(data, list) else []
+        # Paginación: PostgREST limita a 1000 filas por defecto; sin
+        # offset, una lista larga (fichas) se truncaría en silencio y
+        # el dinero estimado y el resumen perderían fichas viejas.
+        rows: list[dict] = []
+        offset = 0
+        while True:
+            resp = self._client.get(
+                f"{self.url}/rest/v1/{table}",
+                params={"select": "*", "limit": 1000, "offset": offset},
+                headers=self._headers(),
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            if not isinstance(data, list):
+                return rows
+            rows.extend(data)
+            if len(data) < 1000:
+                return rows
+            offset += 1000
 
     def _upsert(self, table: str, rows: list[dict], on_conflict: str) -> None:
         if not rows:
@@ -194,13 +213,18 @@ class SupabaseBackend:
                 {"telegram_id": uid, "draft": draft}
                 for uid, draft in (data or {}).items()
             ]
-            self._upsert(table, rows, "telegram_id")
-            # Borra los borradores que ya no están (ficha enviada o cancelada).
+            # Primero se borran los borradores que ya no están (ficha
+            # enviada o cancelada) y luego se insertan los vigentes:
+            # si el upsert fallara después, Supabase quedaría con los
+            # borradores viejos (no con borradores fantasma que
+            # disparen recordatorios de fichas ya enviadas), y el
+            # respaldo local tiene los datos correctos.
             if data:
                 keep = ",".join(str(uid) for uid in data.keys())
                 self._delete(table, f"telegram_id=not.in.({keep})")
             else:
                 self._delete(table, "telegram_id=not.is.null")
+            self._upsert(table, rows, "telegram_id")
             return
         rows = [
             self._clean_row(table, {pk: uid, **rec})
@@ -236,35 +260,81 @@ def _fallback():
     return LocalBackend()
 
 
+def _is_empty_collection(data) -> bool:
+    return not data
+
+
 def load_collection(name: str, default=None, backend=None):
-    """Carga una colección del backend activo; si falla, del JSON local."""
+    """Carga una colección del backend activo; si falla, del JSON local.
+
+    Si el backend activo (Supabase) devuelve la colección VACÍA pero
+    el JSON local tiene datos, manda el JSON local: con RLS activado
+    y una clave que no es service_role, PostgREST devuelve [] con
+    200 (sin error) en las lecturas y 403 en las escrituras, así que
+    sin esto el bot "olvidaría" registros, fichas y borradores aunque
+    los datos existan. El espejo local de save_collection hace que
+    el JSON local esté actualizado, así que preferirlo cuando
+    Supabase viene vacío es seguro (vacío de verdad solo si el
+    local también está vacío).
+    """
     if default is None:
         default = _COLLECTION_DEFAULTS[name]
-    try:
-        return (backend or get_backend()).load(name)
-    except Exception:
-        logger.warning(
-            "Fallo al cargar %s del backend activo; uso JSON local.",
-            name,
-            exc_info=True,
-        )
+    with _STORE_LOCK:
         try:
-            return _fallback().load(name)
+            result = (backend or get_backend()).load(name)
         except Exception:
-            return default
+            logger.warning(
+                "Fallo al cargar %s del backend activo; uso JSON local.",
+                name,
+                exc_info=True,
+            )
+            try:
+                return _fallback().load(name)
+            except Exception:
+                return default
+        if backend is None and _is_empty_collection(result):
+            try:
+                local = _fallback().load(name)
+            except Exception:
+                local = None
+            if not _is_empty_collection(local):
+                logger.warning(
+                    "Supabase devolvió %s vacío y el JSON local tiene "
+                    "datos; uso JSON local.",
+                    name,
+                )
+                return local
+        return result
 
 
 def save_collection(name: str, data, backend=None) -> None:
-    """Guarda una colección en el backend activo; si falla, en JSON local."""
-    try:
-        (backend or get_backend()).save(name, data)
-    except Exception:
-        logger.warning(
-            "Fallo al guardar %s en el backend activo; uso JSON local.",
-            name,
-            exc_info=True,
-        )
-        _fallback().save(name, data)
+    """Guarda una colección en el backend activo; si falla, en JSON local.
+
+    Tras guardar bien en Supabase, la misma colección se espeja en el
+    JSON local (sin romper nada si el espejo falla): el JSON queda como
+    respaldo actualizado y es lo que lee el respaldo de load_collection.
+    """
+    with _STORE_LOCK:
+        active = backend or get_backend()
+        try:
+            active.save(name, data)
+        except Exception:
+            logger.warning(
+                "Fallo al guardar %s en el backend activo; uso JSON local.",
+                name,
+                exc_info=True,
+            )
+            _fallback().save(name, data)
+            return
+        if not isinstance(active, LocalBackend):
+            try:
+                _fallback().save(name, data)
+            except Exception:
+                logger.warning(
+                    "No se pudo espejar %s en JSON local.",
+                    name,
+                    exc_info=True,
+                )
 
 
 # --- Borradores de ficha (corto plazo) ---
@@ -274,16 +344,21 @@ def load_draft(user_id: int) -> dict:
 
 
 def save_draft(user_id: int, draft: dict) -> None:
-    drafts = load_collection("drafts", {})
-    drafts[str(user_id)] = dict(draft or {})
-    save_collection("drafts", drafts)
+    # La lectura y la escritura van bajo el mismo candado: sin esto,
+    # dos hilos podían leer el mismo dict, guardar cada uno lo suyo y
+    # perder el borrador del otro.
+    with _STORE_LOCK:
+        drafts = load_collection("drafts", {})
+        drafts[str(user_id)] = dict(draft or {})
+        save_collection("drafts", drafts)
 
 
 def clear_draft(user_id: int) -> None:
-    drafts = load_collection("drafts", {})
-    if str(user_id) in drafts:
-        del drafts[str(user_id)]
-        save_collection("drafts", drafts)
+    with _STORE_LOCK:
+        drafts = load_collection("drafts", {})
+        if str(user_id) in drafts:
+            del drafts[str(user_id)]
+            save_collection("drafts", drafts)
 
 
 # --- Valores meta (p. ej. fecha del último resumen nocturno) ---
@@ -298,9 +373,10 @@ def get_meta(clave: str) -> str | None:
 
 def set_meta(clave: str, valor: str) -> None:
     """Guarda un valor meta (persiste como el resto: Supabase o JSON)."""
-    meta = load_collection("meta", {})
-    meta[clave] = {"valor": valor}
-    save_collection("meta", meta)
+    with _STORE_LOCK:
+        meta = load_collection("meta", {})
+        meta[clave] = {"valor": valor}
+        save_collection("meta", meta)
 
 
 # --- Avance de capacitación (largo plazo) ---
@@ -308,14 +384,18 @@ def get_training_step(user_id: int) -> int:
     recs = load_collection("recruiters", {})
     rec = recs.get(str(user_id)) or {}
     try:
-        return int(rec.get("training_step") or 0)
+        step = int(rec.get("training_step") or 0)
     except (TypeError, ValueError):
         return 0
+    # Un paso corrupto (p. ej. 99) nunca debe romper la capacitación:
+    # se limita a 0-12 (12 = completa).
+    return max(0, min(step, 12))
 
 
 def set_training_step(user_id: int, step: int) -> None:
-    recs = load_collection("recruiters", {})
-    rec = dict(recs.get(str(user_id)) or {})
-    rec["training_step"] = int(step)
-    recs[str(user_id)] = rec
-    save_collection("recruiters", recs)
+    with _STORE_LOCK:
+        recs = load_collection("recruiters", {})
+        rec = dict(recs.get(str(user_id)) or {})
+        rec["training_step"] = max(0, min(int(step), 12))
+        recs[str(user_id)] = rec
+        save_collection("recruiters", recs)

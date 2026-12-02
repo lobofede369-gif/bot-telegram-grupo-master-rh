@@ -93,13 +93,15 @@ def week_start(day: datetime.date) -> datetime.date:
 
 
 def _ficha_date(ficha: dict) -> datetime.date:
-    """Fecha de envío de la ficha (campo 'enviado_en'); si no se puede
-    leer, hoy (la ficha queda en la semana en curso)."""
-    raw = ficha.get("enviado_en") or ""
-    try:
-        return datetime.datetime.fromisoformat(str(raw)).date()
-    except (ValueError, TypeError):
-        return datetime.date.today()
+    """Fecha de envío de la ficha en hora de Ciudad de México (la
+    misma que usa el resumen): la semana de pago es sábado a viernes
+    en CDMX, no en UTC. Una ficha enviada viernes a las 23:30 CDMX
+    (sábado 05:30 UTC) es de la semana que cierra el viernes, no de
+    la que abre el sábado."""
+    fecha = ficha_fecha_cdmx(ficha)
+    if fecha is not None:
+        return fecha
+    return datetime.date.today()
 
 
 def estimate_money(fichas: list[dict]) -> dict:
@@ -178,7 +180,8 @@ def texto_avance(nombre: str, training_step: int, training_done: bool,
     if training_done:
         cap = "✅ Capacitación completa (12 de 12)."
     elif training_step and training_step > 0:
-        cap = f"📚 Capacitación: vas en el paso {training_step + 1} de 12."
+        paso = min(training_step + 1, 12)
+        cap = f"📚 Capacitación: vas en el paso {paso} de 12."
     else:
         cap = "📚 Capacitación: todavía no empiezas (usa /capacitacion)."
     lines = [f"Tu avance, {nombre}:", "", cap, ""]
@@ -264,22 +267,23 @@ def texto_resumen(
     for f in hoy:
         por_reclutador.setdefault(str(f.get("telegram_id")), []).append(f)
 
-    # Capacitación: quién terminó hoy y quién va a medias.
+    # Capacitación: quién terminó hoy y quién va a medias. Quien ya
+    # terminó (aunque fuera otro día) no va "a medias": sin este
+    # filtro salía "va en el paso 13 de 12".
     terminaron: list[str] = []
     a_medias: list[tuple[str, int]] = []
     for uid, rec in recruiters.items():
         nombre = _nombre_reclutador(uid, recruiters, registered)
-        if rec.get("capacitacion") == "completa" and rec.get(
-            "capacitacion_en"
-        ) == today.isoformat():
-            terminaron.append(nombre)
+        if rec.get("capacitacion") == "completa":
+            if rec.get("capacitacion_en") == today.isoformat():
+                terminaron.append(nombre)
             continue
         try:
             step = int(rec.get("training_step") or 0)
         except (TypeError, ValueError):
             step = 0
         if step > 0:
-            a_medias.append((nombre, step + 1))
+            a_medias.append((nombre, min(step + 1, 12)))
 
     # Borradores de ficha todavía abiertos.
     pendientes: list[tuple[str, str, int]] = []

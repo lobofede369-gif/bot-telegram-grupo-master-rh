@@ -89,6 +89,18 @@ QA_COOLDOWN_SECONDS = 5
 
 logger = logging.getLogger(__name__)
 
+TZ_CDMX = ZoneInfo("America/Mexico_City")
+
+
+def _hoy_cdmx_iso(now=None) -> str:
+    """Fecha de hoy en Ciudad de México (el servidor corre en UTC:
+    `date.today()` sería mañana entre las 18:00 y las 23:59 CDMX)."""
+    if now is None:
+        now = datetime.datetime.now(TZ_CDMX)
+    elif now.tzinfo is None:
+        now = now.replace(tzinfo=TZ_CDMX)
+    return now.astimezone(TZ_CDMX).date().isoformat()
+
 
 # ---------------------------------------------------------------------------
 # Allowlist
@@ -512,11 +524,13 @@ async def _avisar_fin_capacitacion(context, user_id: int) -> bool:
 
 async def maybe_send_nightly_resumen(bot, now=None) -> bool:
     """Envía el resumen nocturno a Santiago si toca y aún no se mandó
-    hoy. El ping de /health de UptimeRobot (cada 5 min) es el reloj:
-    si la hora de CDMX cae en la ventana RESUMEN_HOUR:00–
-    RESUMEN_HOUR:05 y hoy aún no se mandó, se manda y se guarda la
-    fecha en meta (persiste entre redeploys). Nunca levanta
-    excepciones: /health no debe fallar por esto."""
+    hoy. El ping de /health de UptimeRobot (cada 5 min) es el reloj.
+    La ventana es RESUMEN_HOUR:00–RESUMEN_HOUR:29: con 5 minutos
+    (antes) el ping podía no caer nunca dentro de la ventana — el
+    intervalo del monitor tiene fase fija y si no coincidía, el
+    resumen no se mandaba ningún día. Con 30 minutos siempre cae
+    algún ping, y la fecha guardada en meta evita mandarlo dos veces.
+    Nunca levanta excepciones: /health no debe fallar por esto."""
     try:
         if bot is None or config.SANTIAGO_TELEGRAM_ID is None:
             return False
@@ -526,7 +540,7 @@ async def maybe_send_nightly_resumen(bot, now=None) -> bool:
         elif now.tzinfo is None:
             now = now.replace(tzinfo=tz)
         now = now.astimezone(tz)
-        if now.hour != config.RESUMEN_HOUR or now.minute >= 5:
+        if now.hour != config.RESUMEN_HOUR or now.minute >= 30:
             return False
         today = now.date()
         if get_meta("resumen_enviado") == today.isoformat():
@@ -587,6 +601,18 @@ async def maybe_send_ficha_reminders(bot, now=None) -> int:
         if now.hour < FICHA_REMINDER_START_HOUR or now.hour >= FICHA_REMINDER_END_HOUR:
             return 0
         drafts = load_collection("drafts", {})
+        # La meta se carga UNA vez: antes, cada borrador hacía 2
+        # lecturas completas (ficha_actualizada + ficha_recordatorio)
+        # por ping de /health, y con Supabase cada una es una
+        # petición HTTP.
+        meta = load_collection("meta", {})
+
+        def _meta_val(clave: str) -> str | None:
+            value = (meta or {}).get(clave)
+            if isinstance(value, dict):
+                value = value.get("valor")
+            return value if isinstance(value, str) else None
+
         enviados = 0
         for uid_str, draft in (drafts or {}).items():
             try:
@@ -596,15 +622,14 @@ async def maybe_send_ficha_reminders(bot, now=None) -> int:
                     uid = int(uid_str)
                 except (TypeError, ValueError):
                     continue
-                actualizada = get_meta(f"ficha_actualizada_{uid}")
+                actualizada = _meta_val(f"ficha_actualizada_{uid}")
                 if actualizada is None:
                     # Borrador de antes de este cambio (sin marca de
                     # hora): le pongo la hora actual como base y se
                     # podrá recordar en 4 horas.
-                    set_meta(
-                        f"ficha_actualizada_{uid}",
-                        now.astimezone(datetime.timezone.utc).isoformat(),
-                    )
+                    stamp = now.astimezone(datetime.timezone.utc).isoformat()
+                    set_meta(f"ficha_actualizada_{uid}", stamp)
+                    meta[f"ficha_actualizada_{uid}"] = {"valor": stamp}
                     continue
                 try:
                     ultima = datetime.datetime.fromisoformat(actualizada)
@@ -614,12 +639,13 @@ async def maybe_send_ficha_reminders(bot, now=None) -> int:
                     ultima = ultima.replace(tzinfo=datetime.timezone.utc)
                 if (now - ultima) < datetime.timedelta(hours=FICHA_REMINDER_HOURS):
                     continue
-                if get_meta(f"ficha_recordatorio_{uid}") == actualizada:
+                if _meta_val(f"ficha_recordatorio_{uid}") == actualizada:
                     continue
                 await bot.send_message(
                     chat_id=uid, text=_ficha_reminder_text(draft)
                 )
                 set_meta(f"ficha_recordatorio_{uid}", actualizada)
+                meta[f"ficha_recordatorio_{uid}"] = {"valor": actualizada}
                 enviados += 1
                 logger.info("Recordatorio de ficha a medias enviado a %s.", uid)
             except Exception:
@@ -687,6 +713,9 @@ async def cmd_ayuda(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     await query.answer()
+    if not is_allowed(update.effective_user.id):
+        await query.message.reply_text(NOT_REGISTERED_TEXT)
+        return
     action = query.data.split(":", 1)[1]
     if action == "cap":
         await start_training(update, context, query)
@@ -769,9 +798,15 @@ async def cmd_registrar(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     target_id = context.args[0]
     nombre = " ".join(context.args[1:]) if len(context.args) > 1 else ""
     reg = load_registered()
+    anterior = reg.get(target_id) or {}
+    # Sin nombre nuevo, se conserva el que ya tenía: re-registrar sin
+    # nombre borraba el nombre y el reclutador quedaba bloqueado en
+    # /ficha ("usa /registrarme primero").
+    if not nombre:
+        nombre = str(anterior.get("nombre") or "")
     reg[target_id] = {
         "nombre": nombre,
-        "username": "",
+        "username": str(anterior.get("username") or ""),
         "registrado_en": datetime.date.today().isoformat(),
     }
     save_collection("registered", reg)
@@ -870,6 +905,11 @@ async def reg_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     await query.answer()
     action = query.data.split(":", 1)[1]
     user = update.effective_user
+    if not is_allowed(user.id):
+        # Teclado viejo de alguien que ya no está registrado: no se
+        # registra solo ni se avisa a Santiago.
+        await query.edit_message_text(NOT_REGISTERED_TEXT)
+        return ConversationHandler.END
     if action == "restart":
         context.user_data["reg"] = {}
         await query.edit_message_text(
@@ -883,7 +923,11 @@ async def reg_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     # confirm
     reg = context.user_data.get("reg", {})
     recs = load_recruiters()
+    # Se fusiona con el registro que ya tenía: re-registrarse para
+    # cambiar la CLABE borraba el avance de la capacitación
+    # (training_step, capacitacion, capacitacion_en).
     recs[str(user.id)] = {
+        **(recs.get(str(user.id)) or {}),
         **reg,
         "username": user.username or "",
         "registrado_en": datetime.date.today().isoformat(),
@@ -944,6 +988,9 @@ async def start_training(update, context, query=None) -> None:
     rec = recs.get(str(user.id)) or {}
     done = rec.get("capacitacion") == "completa"
     step = get_training_step(user.id)
+    # Un paso guardado fuera de rango (dato corrupto) nunca debe
+    # romper el texto del paso.
+    step = max(0, min(step, len(TRAINING_STEPS) - 1))
     if done:
         await target.reply_text(
             "Ya terminaste la capacitación. Te la repaso desde el inicio, "
@@ -976,6 +1023,11 @@ async def train_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     await query.answer()
     parts = query.data.split(":")
     user = update.effective_user
+    if not is_allowed(user.id):
+        # Teclado viejo de alguien que ya no está registrado: no
+        # avanza la capacitación ni avisa a Santiago.
+        await query.edit_message_text(NOT_REGISTERED_TEXT)
+        return
     if parts[1] == "done":
         recs = load_recruiters()
         rec = recs.get(str(user.id), {})
@@ -985,7 +1037,10 @@ async def train_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         ya_completa = rec.get("capacitacion") == "completa"
         ya_avisado = get_meta(f"aviso_capacitacion_{user.id}") is not None
         rec["capacitacion"] = "completa"
-        rec["capacitacion_en"] = datetime.date.today().isoformat()
+        # Fecha en CDMX, no del servidor (UTC): el resumen compara
+        # con la fecha de hoy en CDMX, y terminar a las 19:00 CDMX
+        # quedaba registrado como "mañana".
+        rec["capacitacion_en"] = _hoy_cdmx_iso()
         rec["training_step"] = 12
         recs[str(user.id)] = rec
         save_recruiters(recs)
@@ -1001,7 +1056,9 @@ async def train_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         if not ya_completa and not ya_avisado:
             await _avisar_fin_capacitacion(context, user.id)
         return
-    step = int(parts[2])
+    # Un botón viejo o manipulado con un paso fuera de rango no debe
+    # romper el handler: se limita al último paso.
+    step = max(0, min(int(parts[2]), len(TRAINING_STEPS) - 1))
     set_training_step(user.id, step)
     await query.edit_message_text(
         training_text(step), reply_markup=training_keyboard(step)
@@ -1062,8 +1119,10 @@ async def _pedir_punto_y_hora(msg, context) -> int:
     if ficha["empresa"] == "CEDIS Salinas":
         sug = suggest_cedis_point(ficha["colonia"])
         if sug:
-            ficha["punto"] = sug["punto"]
-            ficha["hora"] = sug["cita"] + " a. m."
+            # La sugerencia NO se guarda todavía en la ficha: si el
+            # reclutador la rechaza ("Escribir otro punto") y abandona,
+            # el borrador no debe quedarse con el punto rechazado.
+            # Solo al confirmar se escriben punto y hora.
             context.user_data["ficha_sugerencia"] = sug
             keyboard = InlineKeyboardMarkup(
                 [
@@ -1306,7 +1365,16 @@ async def ficha_empresa_callback(update: Update, context: ContextTypes.DEFAULT_T
     query = update.callback_query
     await query.answer()
     clave = query.data.split(":")[2]
-    nombre, puestos = FICHA_EMPRESAS[clave]
+    entrada = FICHA_EMPRESAS.get(clave)
+    if entrada is None:
+        # Botón viejo o desconocido: se vuelve a pedir la empresa sin
+        # romper el flujo ni guardar una empresa inválida.
+        await query.edit_message_text(
+            "Elige una empresa:",
+            reply_markup=_empresa_keyboard(),
+        )
+        return FICHA_EMPRESA
+    nombre, puestos = entrada
     context.user_data["ficha"]["empresa"] = nombre
     _save_ficha_draft(update, context)
     await query.edit_message_text(
@@ -1320,6 +1388,20 @@ async def ficha_puesto_callback(update: Update, context: ContextTypes.DEFAULT_TY
     query = update.callback_query
     await query.answer()
     puesto = query.data.split(":")[2]
+    empresa = context.user_data["ficha"].get("empresa") or ""
+    # Un botón viejo de otra ficha (otra empresa) no puede colar un
+    # puesto que no es de esta empresa: se vuelve a pedir el puesto.
+    _puestos_validos: list[str] = []
+    for _clave, (nombre, ps) in FICHA_EMPRESAS.items():
+        if nombre == empresa:
+            _puestos_validos = ps
+            break
+    if puesto not in _puestos_validos:
+        await query.edit_message_text(
+            f"Ese puesto no es de {empresa or 'esa empresa'}, elige de nuevo:",
+            reply_markup=_puesto_keyboard(empresa),
+        )
+        return FICHA_PUESTO
     context.user_data["ficha"]["puesto"] = puesto
     _save_ficha_draft(update, context)
     await query.edit_message_text(
@@ -1363,17 +1445,46 @@ async def ficha_punto_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     query = update.callback_query
     await query.answer()
     action = query.data.split(":")[2]
-    if action == "autozone":
-        # PCN, NIDEC y PIASA: punto fijo de entrevista.
-        context.user_data["ficha"]["punto"] = "AutoZone del centro de Apodaca"
-    elif action == "confirm":
-        # CEDIS: punto y hora ya quedaron guardados al mostrar la sugerencia.
-        pass
-    elif action == "otro":
-        context.user_data["ficha_manual_punto"] = True
-        _save_ficha_draft(update, context)
-        await query.edit_message_text("Escríbeme el punto de reclutamiento:")
-        return FICHA_PUNTO
+    empresa = context.user_data["ficha"].get("empresa") or ""
+    if empresa == "CEDIS Salinas":
+        if action == "confirm":
+            # Solo al confirmar se guardan el punto y la hora de la
+            # sugerencia (antes se guardaban al mostrarla).
+            sug = context.user_data.get("ficha_sugerencia")
+            if not sug:
+                # Sin sugerencia en memoria (p. ej. borrador retomado):
+                # se vuelve a derivar de la colonia.
+                sug = suggest_cedis_point(
+                    context.user_data["ficha"].get("colonia") or ""
+                )
+                if sug:
+                    context.user_data["ficha_sugerencia"] = sug
+            if sug:
+                context.user_data["ficha"]["punto"] = sug["punto"]
+                context.user_data["ficha"]["hora"] = sug["cita"] + " a. m."
+            else:
+                context.user_data["ficha_manual_punto"] = True
+                await query.edit_message_text(
+                    "Escríbeme el punto de reclutamiento:"
+                )
+                return FICHA_PUNTO
+        elif action == "otro":
+            context.user_data["ficha_manual_punto"] = True
+            _save_ficha_draft(update, context)
+            await query.edit_message_text("Escríbeme el punto de reclutamiento:")
+            return FICHA_PUNTO
+        else:
+            # Botón viejo de otra empresa (p. ej. AutoZone de una ficha
+            # de PCN): no vale para CEDIS, se vuelve a pedir el punto.
+            return await _pedir_punto_y_hora(query.message, context)
+    else:
+        if action == "autozone":
+            # PCN, NIDEC y PIASA: punto fijo de entrevista.
+            context.user_data["ficha"]["punto"] = "AutoZone del centro de Apodaca"
+        else:
+            # Botón viejo de CEDIS ("confirm") u otro: no vale aquí,
+            # el punto quedaría vacío. Se vuelve a pedir.
+            return await _pedir_punto(query.message, context)
     _save_ficha_draft(update, context)
     await query.edit_message_text(
         "10 de 10 · ¿Quién es el líder de este candidato?\n"
@@ -1396,19 +1507,43 @@ async def ficha_punto_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 "botón o escríbelo."
             )
         return FICHA_PUNTO
-    ficha["punto"] = text
-    _save_ficha_draft(update, context)
-    if (
-        ficha.get("empresa") == "CEDIS Salinas"
-        and context.user_data.get("ficha_manual_punto")
-    ):
-        # Punto escrito a mano: la hora no viene del punto, se pide aparte.
+    if ficha.get("empresa") == "CEDIS Salinas":
+        ficha["punto"] = text
+        # Punto escrito a mano: la hora solo se conserva si el texto
+        # es el punto sugerido; si es otro punto, la hora de la
+        # sugerencia no vale (cada punto tiene su propia cita) y se
+        # pide aparte.
+        sug = context.user_data.get("ficha_sugerencia") or {}
+        sug_punto = normalizar(str(sug.get("punto") or ""))
+        typed = normalizar(text)
+        manual = context.user_data.get("ficha_manual_punto")
         context.user_data.pop("ficha_manual_punto", None)
+        if not manual and sug_punto and (typed in sug_punto or sug_punto in typed):
+            ficha["hora"] = sug["cita"] + " a. m."
+            _save_ficha_draft(update, context)
+            await update.message.reply_text(
+                "10 de 10 · ¿Quién es el líder de este candidato?\n"
+                "Escribe el nombre o escribe «no» si no hay líder."
+            )
+            return FICHA_LIDER
+        ficha.pop("hora", None)
+        _save_ficha_draft(update, context)
         await update.message.reply_text(
             "9 de 10 · ¿A qué hora es la cita? Escríbela como HH:MM, por "
             "ejemplo 9:30."
         )
         return FICHA_HORA_MANUAL
+    # PCN, NIDEC y PIASA: el punto es SOLO el AutoZone. Un texto libre
+    # ("la planta", otra dirección) no puede colarse como punto.
+    if "autozone" in normalizar(text):
+        ficha["punto"] = "AutoZone del centro de Apodaca"
+    else:
+        await update.message.reply_text(
+            "El punto oficial es el AutoZone del centro de Apodaca. Toca el "
+            "botón o escríbelo."
+        )
+        return FICHA_PUNTO
+    _save_ficha_draft(update, context)
     await update.message.reply_text(
         "10 de 10 · ¿Quién es el líder de este candidato?\n"
         "Escribe el nombre o escribe «no» si no hay líder."
@@ -1451,6 +1586,10 @@ async def ficha_confirm_callback(update: Update, context: ContextTypes.DEFAULT_T
     await query.answer()
     action = query.data.split(":")[1]
     if action == "restart":
+        if context.user_data.get("_ficha_enviando"):
+            # Ya se está mandando: un botón viejo no debe borrar la
+            # ficha a mitad del envío.
+            return ConversationHandler.END
         clear_draft(update.effective_user.id)
         context.user_data["ficha"] = {
             "reclutador": recruiter_name(update.effective_user.id)
@@ -1462,13 +1601,47 @@ async def ficha_confirm_callback(update: Update, context: ContextTypes.DEFAULT_T
         )
         return FICHA_NOMBRE
     if action == "cancel":
+        if context.user_data.get("_ficha_enviando"):
+            return ConversationHandler.END
         clear_draft(update.effective_user.id)
         context.user_data.pop("ficha", None)
         await query.edit_message_text("Cancelado, no guardé nada.")
         if query.message is not None:
             await send_menu_footer(query.message, update.effective_user.id)
         return ConversationHandler.END
+    # Red de seguridad: nunca se manda una ficha incompleta (un botón
+    # viejo podía dejar punto u hora vacíos). Si falta algo, se retoma
+    # desde el dato que falta en vez de mandarla. El líder es opcional
+    # ("no" = sin líder), así que para esta revisión se da por presente
+    # aunque esté vacío.
+    ficha_data = context.user_data.get("ficha", {}) or {}
+    _para_guard = dict(ficha_data)
+    if not str(_para_guard.get("lider") or "").strip():
+        _para_guard["lider"] = "—"
+    faltante = next_missing_field(_para_guard)
+    if faltante is not None:
+        context.user_data["ficha"] = ficha_data
+        await query.edit_message_text(
+            "Te falta un dato para mandar la ficha, seguimos desde ahí."
+        )
+        return await _resume_ficha(query.message, update, context)
     ficha = format_ficha(context.user_data.get("ficha", {}))
+    # Doble toque en "Mandar": sin esto Santiago recibía la ficha dos
+    # veces y se contaba dos veces en el estimado. La revisión y el
+    # marcado son síncronos (sin await entre medias), así que en el
+    # bucle de asyncio ningún otro callback puede colarse entre ambos.
+    if context.user_data.pop("_ficha_enviando", False):
+        return ConversationHandler.END
+    context.user_data["_ficha_enviando"] = True
+    try:
+        await _enviar_ficha(query, update, context, ficha)
+    finally:
+        context.user_data.pop("_ficha_enviando", None)
+    return ConversationHandler.END
+
+
+async def _enviar_ficha(query, update, context, ficha) -> None:
+    """Guarda la ficha, la manda a Santiago y avisa al reclutador."""
     fichas = load_fichas()
     fichas.append(
         {
@@ -1590,6 +1763,10 @@ async def group_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 # /cancelar
 # ---------------------------------------------------------------------------
 async def cmd_cancelar(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    # En grupos no hay conversaciones ni teclado: un /cancelar ahí no
+    # debe publicar nada en el grupo.
+    if update.effective_chat.type != "private":
+        return ConversationHandler.END
     # El /cancelar de arriba (CommandHandler) se come la actualización
     # antes de que llegue al fallback de la conversación: sin esto, el
     # estado de la ficha seguiría vivo y el siguiente mensaje se lo

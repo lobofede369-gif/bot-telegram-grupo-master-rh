@@ -436,8 +436,10 @@ PIASA Kronos (Parque Kronos, Apodaca):
 - Exámenes: antidoping, presión, alcoholímetro y vista. Inducción de un día
   (lun, mar, mié). Labores: carga de costales de 25 kg, limpieza de área,
   armado de tarimas.
-- Punto, horario y documentos de la entrevista: se confirman con el
-  coordinador. No los afirmes.
+- Punto y horario de entrevista: AutoZone del centro de Apodaca,
+  lunes a jueves 9:00 y 10:00 a. m. (igual que NIDEC). El candidato
+  no va directo a la planta. Los documentos de la entrevista se
+  confirman con el coordinador. No los afirmes.
 
 PROTOCOLO DE RECLUTAMIENTO (12 pasos, Human Element — CEDIS): 1 haz tus
 publicaciones, 2 únete a 10 grupos, 3 publica de forma inteligente, 4 brinda
@@ -449,7 +451,7 @@ RH (demás empresas), 10 seguimiento tras la inducción, 11 seguimiento el
 segundo día con evidencia, 12 espera tu pago. El bot ENSEÑA los pasos 1-3,
 nunca los hace: no publica ni se une a grupos.
 
-ENTREVISTAS (PCN y NIDEC):
+ENTREVISTAS (PCN, NIDEC y PIASA):
 - Punto de reunión: AutoZone del centro de Apodaca. El candidato NO va
   directo a la planta; un representante de Grupo Master RH lo recoge y lo
   regresa. Debe avisar por mensaje al llegar y mencionar Grupo Master RH.
