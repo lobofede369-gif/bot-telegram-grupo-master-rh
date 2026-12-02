@@ -815,6 +815,399 @@ async def main():
         bot_mod.maybe_send_nightly_resumen = _orig_maybe
         await _client2.close()
 
+    # ------------------------------------------------------------------
+    # 12. Teclado persistente + lenguaje natural (uso intuitivo).
+    # ------------------------------------------------------------------
+    from telegram import ReplyKeyboardMarkup as _RKM  # noqa: E402
+    from telegram import Update as _Update  # noqa: E402
+    from telegram.ext import ApplicationBuilder as _AppBuilder  # noqa: E402
+
+    # Usuario fresco para esta sección (sin borrador ni paso guardado).
+    from store import load_collection as _load_coll  # noqa: E402
+    from store import save_collection as _save_coll2  # noqa: E402
+    _reg = _load_coll("registered", {})
+    _reg["444"] = {"nombre": "Test2", "username": "test2"}
+    _save_coll2("registered", _reg)
+    _u444 = FakeUser(444, "Test2", "test2")
+
+    def _kb_buttons(markup):
+        return [b.text for row in markup.keyboard for b in row]
+
+    # 12a. Detección de intenciones (pura).
+    _intents = [
+        ("quiero hacer una ficha", "ficha"),
+        ("Quiero capacitarme", "capacitacion"),
+        ("qué vacantes hay", "vacantes"),
+        ("cuánto llevo ganado", "avance"),
+        ("ayuda", "ayuda"),
+        ("resumen", "resumen"),
+        ("hacer ficha", "ficha"),
+        ("curso", "capacitacion"),
+        ("empresas", "vacantes"),
+        ("mis fichas", "avance"),
+        ("¿cuánto pagan en CEDIS?", None),
+        ("¿hay ruta en Apodaca?", None),
+        ("¿qué documentos piden para CEDIS?", None),
+        ("cuánto pagan en NIDEC", None),
+        ("hola", None),
+    ]
+    for _txt, _want in _intents:
+        check(f"intención {_txt!r} -> {_want!r}", H.detectar_intencion(_txt) == _want)
+
+    # 12b. Teclado persistente: 5 botones; Santiago ve Resumen extra.
+    _kb = H.reply_keyboard(444)
+    check(
+        "teclado reclutador trae 5 botones",
+        _kb_buttons(_kb) == [
+            "📋 Nueva ficha", "🎓 Capacitación", "🏭 Vacantes",
+            "📊 Mi avance", "❓ Ayuda",
+        ],
+    )
+    check(
+        "teclado es persistente (resize, no one-time)",
+        _kb.resize_keyboard is True and _kb.one_time_keyboard is False,
+    )
+    _kb_s = H.reply_keyboard(999)
+    check(
+        "teclado Santiago trae Resumen extra",
+        _kb_buttons(_kb_s)[-1] == "📄 Resumen" and len(_kb_buttons(_kb_s)) == 6,
+    )
+
+    # 12c. /ayuda: texto corto + pie de menú con teclado.
+    _upd, _m = msg_update(_u444, "/ayuda")
+    await H.cmd_ayuda(_upd, FakeContext(FakeBot()))
+    check(
+        "/ayuda muestra qué hace el bot y ejemplos",
+        _m.replies[0] == H.AYUDA_TEXT
+        and "¿Hay ruta en Apodaca para CEDIS?" in _m.replies[0],
+    )
+    check(
+        "/ayuda termina con pie de menú y teclado",
+        _m.replies[1] == "¿Qué más necesitas?"
+        and isinstance(_m.markups[1], _RKM),
+    )
+
+    # 12d. /avance termina con pie de menú y teclado.
+    _upd, _m = msg_update(_u444, "/avance")
+    await H.cmd_avance(_upd, FakeContext(FakeBot()))
+    check(
+        "/avance termina con pie de menú y teclado",
+        _m.replies[-1] == "¿Qué más necesitas?"
+        and isinstance(_m.markups[-1], _RKM),
+    )
+
+    # 12e. /start muestra el teclado persistente.
+    H.build_handlers()  # registra las conversaciones para el cambio de flujo
+    _upd, _m = msg_update(_u444, "/start")
+    await H.cmd_start(_upd, FakeContext(FakeBot()))
+    check(
+        "/start muestra el teclado persistente",
+        any(isinstance(mk, _RKM) for mk in _m.markups),
+    )
+
+    # 12f. Botón y palabra clave arrancan la ficha (unitario, con fakes).
+    _upd, _m = msg_update(_u444, "📋 Nueva ficha")
+    await H.menu_button_handler(_upd, FakeContext(FakeBot()))
+    check(
+        "botón 📋 Nueva ficha arranca la ficha",
+        any("1 de 10 · Nombre completo" in r for r in _m.replies),
+    )
+    _ctx = FakeContext(FakeBot())
+    _upd, _m = msg_update(_u444, "quiero hacer una ficha")
+    await H.keyword_router(_upd, _ctx)
+    check(
+        "palabra 'quiero hacer una ficha' arranca la ficha",
+        any("1 de 10 · Nombre completo" in r for r in _m.replies),
+    )
+
+    # 12g. Despachador real: orden de handlers, conversaciones y grupos.
+    # El proxy del entorno rompe httpx (NO_PROXY con IPv6 entre
+    # corchetes); aquí no hay red real (los métodos del bot se simulan).
+    for _v in ("no_proxy", "NO_PROXY", "http_proxy", "HTTP_PROXY",
+               "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"):
+        os.environ.pop(_v, None)
+    _SENT = []
+
+    async def _fake_send(self, chat_id=None, text=None, reply_markup=None, **kw):
+        _SENT.append({"m": "send", "chat": chat_id, "text": text, "rm": reply_markup})
+        return None
+
+    async def _fake_edit(self, chat_id=None, message_id=None, text=None,
+                         reply_markup=None, **kw):
+        _SENT.append({"m": "edit", "chat": chat_id, "text": text, "rm": reply_markup})
+        return None
+
+    async def _fake_answer(self, callback_query_id=None, **kw):
+        _SENT.append({"m": "answer", "id": callback_query_id})
+        return True
+
+    async def _fake_chat_action(self, chat_id=None, action=None, **kw):
+        _SENT.append({"m": "chat_action", "chat": chat_id, "action": action})
+        return True
+
+    async def _fake_get_me(self, **kw):
+        from telegram import User as _User
+        _u = _User(id=8690113462, first_name="Master RH", is_bot=True,
+                   username="MASTER_RH_BOT")
+        self._bot_user = _u
+        return _u
+
+    _app = _AppBuilder().token("123:TESTTESTTESTTESTTESTTESTTESTTEST").build()
+    object.__setattr__(_app.bot, "send_message", _fake_send.__get__(_app.bot))
+    object.__setattr__(_app.bot, "edit_message_text", _fake_edit.__get__(_app.bot))
+    object.__setattr__(_app.bot, "answer_callback_query",
+                       _fake_answer.__get__(_app.bot))
+    object.__setattr__(_app.bot, "send_chat_action",
+                       _fake_chat_action.__get__(_app.bot))
+    object.__setattr__(_app.bot, "get_me", _fake_get_me.__get__(_app.bot))
+    _app.add_handlers(H.build_handlers())
+    await _app.initialize()
+    _ai_calls = []
+
+    async def _fake_ask(pregunta, contexto=None):
+        _ai_calls.append(pregunta)
+        return "Respuesta de prueba de la IA."
+
+    _orig_ask = H.ai.ask
+    H.ai.ask = _fake_ask
+
+    def _msg(uid, text, chat_id=444, chat_type="private", entities=None,
+             user_id=None):
+        _d = {
+            "update_id": uid,
+            "message": {
+                "message_id": uid,
+                "date": 1700000000,
+                "chat": {"id": chat_id, "type": chat_type, "first_name": "Test2"},
+                "from": {"id": user_id if user_id is not None else chat_id,
+                         "is_bot": False, "first_name": "Test2"},
+                "text": text,
+            },
+        }
+        if entities:
+            _d["message"]["entities"] = entities
+        return _d
+
+    def _cq(uid, data, chat_id=444):
+        return {
+            "update_id": uid,
+            "callback_query": {
+                "id": f"cq{uid}",
+                "from": {"id": 444, "is_bot": False, "first_name": "Test2"},
+                "chat_instance": "ci",
+                "data": data,
+                "message": {
+                    "message_id": 50,
+                    "date": 1700000000,
+                    "chat": {"id": chat_id, "type": "private", "first_name": "Test2"},
+                    "from": {"id": 8690113462, "is_bot": True,
+                             "first_name": "Master RH", "username": "MASTER_RH_BOT"},
+                    "text": "menu",
+                },
+            },
+        }
+
+    async def _feed(data):
+        await _app.process_update(_Update.de_json(data, _app.bot))
+
+    def _texts():
+        return [(s["m"], s.get("text") or "") for s in _SENT]
+
+    def _sends_with_kb():
+        return [s for s in _SENT
+                if s["m"] == "send" and isinstance(s.get("rm"), _RKM)]
+
+    try:
+        _cmd = [{"type": "bot_command", "offset": 0, "length": 6}]
+        await _feed(_msg(1, "/start", entities=_cmd))
+        check(
+            "despachador: /start muestra menú + teclado persistente",
+            len(_SENT) == 2
+            and isinstance(_SENT[1].get("rm"), _RKM)
+            and _kb_buttons(_SENT[1]["rm"])[:5] == [
+                "📋 Nueva ficha", "🎓 Capacitación", "🏭 Vacantes",
+                "📊 Mi avance", "❓ Ayuda",
+            ],
+        )
+        _SENT.clear()
+        await _feed(_msg(2, "📋 Nueva ficha"))
+        check(
+            "despachador: botón ficha arranca la ficha",
+            any("1 de 10 · Nombre completo" in t for _, t in _texts()),
+        )
+        _SENT.clear()
+        await _feed(_msg(3, "Ana María López"))
+        check(
+            "despachador: nombre a mitad de ficha se registra (no se secuestra)",
+            any("2 de 10 · Edad" in t for _, t in _texts()),
+        )
+        _SENT.clear()
+        await _feed(_msg(4, "📋 Nueva ficha"))
+        check(
+            "despachador: botón a mitad de ficha reinicia el flujo",
+            any("Seguimos donde ibas" in t or "1 de 10 · Nombre completo" in t
+                for _, t in _texts()),
+        )
+        _SENT.clear()
+        await _feed(_msg(5, "quiero hacer una ficha"))
+        check(
+            "despachador: palabra clave a mitad de ficha NO la secuestra",
+            any("La edad debe ser un número" in t for _, t in _texts()),
+        )
+        _SENT.clear()
+        await _feed(_msg(6, "/cancelar", entities=[
+            {"type": "bot_command", "offset": 0, "length": 9}]))
+        check(
+            "despachador: /cancelar cierra de verdad + pie de menú",
+            any("Cancelado" in t for _, t in _texts())
+            and any(t == "¿Qué más necesitas?" for _, t in _texts()),
+        )
+        _SENT.clear()
+        await _feed(_msg(7, "quiero hacer una ficha"))
+        check(
+            "despachador: palabra clave sin conversación arranca la ficha",
+            any("1 de 10 · Nombre completo" in t for _, t in _texts()),
+        )
+        # Ficha CEDIS completa hasta el envío.
+        for _i, _t in [(8, "Ana María López"), (9, "20"), (10, "8112345678"),
+                       (11, "Privadas de Santa Clara")]:
+            await _feed(_msg(_i, _t))
+        _SENT.clear()
+        await _feed(_cq(12, "ficha:empresa:CEDIS"))
+        check(
+            "despachador: empresa CEDIS pide puesto",
+            any("6 de 10 · ¿Qué puesto?" in t for _, t in _texts()),
+        )
+        _SENT.clear()
+        await _feed(_cq(13, "ficha:puesto:Picker"))
+        check(
+            "despachador: puesto pide fecha",
+            any("7 de 10 · ¿Qué fecha" in t for _, t in _texts()),
+        )
+        _SENT.clear()
+        await _feed(_msg(14, "05/12"))
+        check(
+            "despachador: fecha sugiere punto CEDIS",
+            any("Punto y hora de la cita" in t for _, t in _texts()),
+        )
+        _SENT.clear()
+        await _feed(_cq(15, "ficha:punto:confirm"))
+        check(
+            "despachador: punto confirmado pide líder",
+            any("10 de 10 · ¿Quién es el líder" in t for _, t in _texts()),
+        )
+        _SENT.clear()
+        await _feed(_msg(16, "Nidia"))
+        check(
+            "despachador: líder muestra la ficha para revisar",
+            any("Revisa la ficha" in t for _, t in _texts()),
+        )
+        _SENT.clear()
+        await _feed(_cq(17, "ficha:confirm"))
+        check(
+            "despachador: ficha confirmada se manda a Santiago",
+            any(s["m"] == "send" and s["chat"] == 999
+                and "Ficha nueva de Test2" in (s.get("text") or "")
+                for s in _SENT),
+        )
+        check(
+            "despachador: tras enviar la ficha hay pie de menú con teclado",
+            any(t == "¿Qué más necesitas?" for _, t in _texts())
+            and len(_sends_with_kb()) == 1,
+        )
+        # Preguntas: Q&A sin secuestro.
+        _SENT.clear()
+        await _feed(_msg(18, "¿cuánto pagan en CEDIS?"))
+        check(
+            "despachador: pregunta de sueldo llega a la IA",
+            _ai_calls == ["¿cuánto pagan en CEDIS?"]
+            and any("Respuesta de prueba de la IA." in t for _, t in _texts()),
+        )
+        _app.user_data[444]["qa_last"] = 0  # enfriamiento de 5 s del Q&A
+        _SENT.clear()
+        await _feed(_msg(19, "¿hay ruta en Apodaca para CEDIS?"))
+        check(
+            "despachador: pregunta de ruta es determinista, sin IA",
+            _ai_calls == ["¿cuánto pagan en CEDIS?"]
+            and any("hay ruta de CEDIS" in t for _, t in _texts()),
+        )
+        # Capacitación por botón hasta el final.
+        _SENT.clear()
+        await _feed(_msg(20, "🎓 Capacitación"))
+        check(
+            "despachador: botón capacitación arranca en el paso 1",
+            any("1 de 12" in t for _, t in _texts()),
+        )
+        for _n in range(1, 12):
+            await _feed(_cq(100 + _n, f"train:next:{_n}"))
+        _SENT.clear()
+        await _feed(_cq(200, "train:done"))
+        check(
+            "despachador: fin de capacitación con pie de menú y teclado",
+            any("Terminaste la capacitación" in t for _, t in _texts())
+            and any(t == "¿Qué más necesitas?" for _, t in _texts())
+            and len(_sends_with_kb()) == 1,
+        )
+        # Ayuda y avance por botón.
+        _SENT.clear()
+        await _feed(_msg(21, "❓ Ayuda"))
+        check(
+            "despachador: botón ayuda muestra ayuda + pie de menú",
+            any("Esto es lo que puedo hacer por ti" in t for _, t in _texts())
+            and any(t == "¿Qué más necesitas?" for _, t in _texts()),
+        )
+        _SENT.clear()
+        await _feed(_msg(22, "📊 Mi avance"))
+        check(
+            "despachador: botón avance muestra avance + pie de menú",
+            any("Tu avance" in t for _, t in _texts())
+            and any(t == "¿Qué más necesitas?" for _, t in _texts()),
+        )
+        # Grupos: silencio y sin teclado.
+        _SENT.clear()
+        await _feed(_msg(23, "hola busco trabajo", chat_id=-100123,
+                         chat_type="group"))
+        await _feed(_msg(24, "📋 Nueva ficha", chat_id=-100123,
+                         chat_type="group"))
+        check(
+            "despachador: en grupo ni texto ni botón del teclado contestan",
+            _SENT == [],
+        )
+        _SENT.clear()
+        await _feed(_msg(25, "@MASTER_RH_BOT ¿cuánto pagan en CEDIS?",
+                         chat_id=-100123, chat_type="group",
+                         entities=[{"type": "mention", "offset": 0,
+                                    "length": 12}]))
+        check(
+            "despachador: mención en grupo contesta sin teclado",
+            len(_SENT) == 1
+            and "en el grupo solo respondo comandos" in (_SENT[0].get("text") or "")
+            and _SENT[0].get("rm") is None,
+        )
+        # Santiago: teclado con Resumen y botón que funciona.
+        _SENT.clear()
+        await _feed(_msg(26, "/start", chat_id=999, entities=_cmd))
+        check(
+            "despachador: /start de Santiago trae botón Resumen",
+            any(isinstance(s.get("rm"), _RKM)
+                and "📄 Resumen" in _kb_buttons(s["rm"]) for s in _SENT),
+        )
+        _SENT.clear()
+        await _feed(_msg(27, "📄 Resumen", chat_id=999))
+        check(
+            "despachador: botón Resumen de Santiago manda el resumen",
+            any("Resumen de hoy" in t for _, t in _texts()),
+        )
+        _SENT.clear()
+        await _feed(_msg(28, "resumen"))
+        check(
+            "despachador: 'resumen' de un reclutador se rechaza",
+            any("solo para Santiago" in t for _, t in _texts()),
+        )
+    finally:
+        H.ai.ask = _orig_ask
+        await _app.shutdown()
+
     print()
     if FAILURES:
         print(f"{len(FAILURES)} FALLAS: {FAILURES}")
