@@ -1,0 +1,761 @@
+"""Handlers del bot: menú, registro, capacitación, fichas, preguntas y admin.
+
+Solo reclutadores (allowlist). Los candidatos nunca usan este bot.
+En grupos el bot solo responde a comandos y a menciones directas.
+"""
+import datetime
+import time
+
+from telegram import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    MessageEntity,
+    Update,
+)
+from telegram.ext import (
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    ConversationHandler,
+    MessageHandler,
+    filters,
+)
+
+import ai
+import config
+from store import load_json, save_json
+from texts import (
+    BOT_DISPLAY_NAME,
+    NOT_REGISTERED_TEXT,
+    TRAINING_STEPS,
+    main_menu_text,
+)
+from validation import (
+    format_ficha,
+    valid_ciudad,
+    valid_cuenta,
+    valid_edad,
+    valid_fecha,
+    valid_nombre,
+    valid_telefono,
+)
+
+# Estados de conversación
+(REG_NOMBRE, REG_CUENTA, REG_CIUDAD, REG_CONFIRMAR) = range(4)
+(
+    FICHA_NOMBRE,
+    FICHA_EDAD,
+    FICHA_TELEFONO,
+    FICHA_COLONIA,
+    FICHA_EMPRESA,
+    FICHA_PUESTO,
+    FICHA_FECHA,
+    FICHA_HORA,
+    FICHA_PUNTO,
+    FICHA_LIDER,
+    FICHA_CONFIRMAR,
+) = range(4, 15)
+
+QA_COOLDOWN_SECONDS = 5
+
+
+# ---------------------------------------------------------------------------
+# Allowlist
+# ---------------------------------------------------------------------------
+def is_santiago(user_id: int) -> bool:
+    return config.SANTIAGO_TELEGRAM_ID is not None and user_id == config.SANTIAGO_TELEGRAM_ID
+
+
+def load_registered() -> dict:
+    return load_json(config.REGISTERED_FILE, {})
+
+
+def is_allowed(user_id: int) -> bool:
+    if is_santiago(user_id):
+        return True
+    return str(user_id) in load_registered()
+
+
+def recruiter_name(user_id: int) -> str:
+    recs = load_json(config.RECRUITERS_FILE, {})
+    rec = recs.get(str(user_id))
+    if rec:
+        return rec.get("nombre", "")
+    reg = load_registered().get(str(user_id), {})
+    return reg.get("nombre", "")
+
+
+# ---------------------------------------------------------------------------
+# Menú principal
+# ---------------------------------------------------------------------------
+def main_menu_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("📚 Capacitación", callback_data="menu:cap")],
+            [InlineKeyboardButton("📋 Mandar ficha de candidato", callback_data="menu:ficha")],
+            [InlineKeyboardButton("📝 Registrarme", callback_data="menu:reg")],
+            [InlineKeyboardButton("❓ Ayuda", callback_data="menu:ayuda")],
+        ]
+    )
+
+
+async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    if update.effective_chat.type != "private":
+        await update.message.reply_text(
+            "Hola, soy el asistente de Grupo Master RH. Escríbeme en privado "
+            "para capacitarte, preguntar o mandar fichas."
+        )
+        return
+    if is_santiago(user.id):
+        await update.message.reply_text(
+            f"Hola Santiago, soy {BOT_DISPLAY_NAME}.\n\n"
+            "Comandos de admin:\n"
+            "• /registrar <id de Telegram> [nombre] — da acceso a un reclutador\n"
+            "• /miid — ver tu propio ID\n\n"
+            "Los reclutadores usan: /capacitacion, /ficha, /registrarme, /ayuda.",
+            reply_markup=main_menu_keyboard(),
+        )
+        return
+    if not is_allowed(user.id):
+        await update.message.reply_text(NOT_REGISTERED_TEXT)
+        return
+    nombre = recruiter_name(user.id) or (user.first_name or "reclutador")
+    await update.message.reply_text(
+        main_menu_text(nombre), reply_markup=main_menu_keyboard()
+    )
+
+
+async def cmd_miid(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    await update.message.reply_text(
+        f"Tu ID de Telegram es: `{user.id}`\n"
+        "Pásaselo a Santiago para que te registre.",
+        parse_mode="Markdown",
+    )
+
+
+async def cmd_ayuda(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if update.effective_chat.type != "private":
+        return
+    if not is_allowed(update.effective_user.id):
+        await update.message.reply_text(NOT_REGISTERED_TEXT)
+        return
+    await update.message.reply_text(
+        "Comandos:\n"
+        "• /capacitacion — inducción paso a paso (pago, PCN, NIDEC, cómo "
+        "presentarte, seguimiento)\n"
+        "• /ficha — manda la ficha de un candidato a Santiago\n"
+        "• /registrarme — registra tus datos para nómina (nombre, cuenta o "
+        "CLABE, ciudad)\n"
+        "• /miid — ver tu ID de Telegram\n"
+        "• /cancelar — cancela lo que estés haciendo\n\n"
+        "También puedes escribirme tu duda directamente y te contesto.",
+    )
+
+
+async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    await query.answer()
+    action = query.data.split(":", 1)[1]
+    if action == "cap":
+        await start_training(update, context, query)
+    elif action == "ayuda":
+        await update.effective_message.reply_text(
+            "Comandos: /capacitacion, /ficha, /registrarme, /miid, /cancelar. "
+            "O escríbeme tu duda directamente."
+        )
+
+
+# ---------------------------------------------------------------------------
+# Admin: /registrar
+# ---------------------------------------------------------------------------
+async def cmd_registrar(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    if not is_santiago(user.id):
+        await update.message.reply_text("Ese comando es solo para Santiago.")
+        return
+    if len(context.args) < 1 or not context.args[0].isdigit():
+        await update.message.reply_text(
+            "Uso: /registrar <id de Telegram> [nombre]\n"
+            "El reclutador te pasa su ID con /miid."
+        )
+        return
+    target_id = context.args[0]
+    nombre = " ".join(context.args[1:]) if len(context.args) > 1 else ""
+    reg = load_registered()
+    reg[target_id] = {
+        "nombre": nombre,
+        "username": "",
+        "registrado_en": datetime.date.today().isoformat(),
+    }
+    save_json(config.REGISTERED_FILE, reg)
+    await update.message.reply_text(
+        f"Listo: {target_id} ya puede usar el bot"
+        + (f" ({nombre})" if nombre else "")
+        + ".\nDile que me escriba y use /registrarme para dejar sus datos "
+        "de nómina."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Registro de reclutador (/registrarme)
+# ---------------------------------------------------------------------------
+async def _entry_message(update: Update):
+    """Mensaje al que responder, funcione por comando o por botón."""
+    if update.callback_query:
+        await update.callback_query.answer()
+        return update.callback_query.message
+    return update.message
+
+
+async def reg_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if update.effective_chat.type != "private":
+        return ConversationHandler.END
+    msg = await _entry_message(update)
+    if not is_allowed(update.effective_user.id):
+        await msg.reply_text(NOT_REGISTERED_TEXT)
+        return ConversationHandler.END
+    context.user_data["reg"] = {}
+    await msg.reply_text(
+        "Vamos a registrarte para nómina. Te pido 3 datos, uno por uno.\n\n"
+        "1 de 3 · ¿Cuál es tu nombre completo?"
+    )
+    return REG_NOMBRE
+
+
+async def reg_nombre(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    text = (update.message.text or "").strip()
+    if not valid_nombre(text):
+        await update.message.reply_text(
+            "Ese nombre no me suena completo. Escríbeme tu nombre completo, "
+            "nombre y apellidos."
+        )
+        return REG_NOMBRE
+    context.user_data["reg"]["nombre"] = text
+    await update.message.reply_text(
+        "2 de 3 · ¿Cuál es tu número de cuenta o CLABE para pagarte?\n"
+        "(Solo dígitos, sin espacios.)"
+    )
+    return REG_CUENTA
+
+
+async def reg_cuenta(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    text = (update.message.text or "").strip()
+    if not valid_cuenta(text):
+        await update.message.reply_text(
+            "Ese número no me cuadra: la cuenta o CLABE son de 10 a 18 dígitos. "
+            "Escríbelo de nuevo, solo números."
+        )
+        return REG_CUENTA
+    context.user_data["reg"]["cuenta"] = "".join(c for c in text if c.isdigit())
+    await update.message.reply_text("3 de 3 · ¿En qué ciudad vives actualmente?")
+    return REG_CIUDAD
+
+
+async def reg_ciudad(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    text = (update.message.text or "").strip()
+    if not valid_ciudad(text):
+        await update.message.reply_text(
+            "No te entendí. ¿En qué ciudad vives? Por ejemplo: Apodaca."
+        )
+        return REG_CIUDAD
+    context.user_data["reg"]["ciudad"] = text
+    reg = context.user_data["reg"]
+    keyboard = InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("✅ Confirmar", callback_data="reg:confirm")],
+            [InlineKeyboardButton("✏️ Empezar de nuevo", callback_data="reg:restart")],
+            [InlineKeyboardButton("❌ Cancelar", callback_data="reg:cancel")],
+        ]
+    )
+    await update.message.reply_text(
+        "Revisa tus datos:\n\n"
+        f"Nombre: {reg['nombre']}\n"
+        f"Cuenta/CLABE: {reg['cuenta']}\n"
+        f"Ciudad: {reg['ciudad']}\n\n"
+        "¿Están bien?",
+        reply_markup=keyboard,
+    )
+    return REG_CONFIRMAR
+
+
+async def reg_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    action = query.data.split(":", 1)[1]
+    user = update.effective_user
+    if action == "restart":
+        context.user_data["reg"] = {}
+        await query.edit_message_text(
+            "Va de nuevo.\n\n1 de 3 · ¿Cuál es tu nombre completo?"
+        )
+        return REG_NOMBRE
+    if action == "cancel":
+        context.user_data.pop("reg", None)
+        await query.edit_message_text("Cancelado, no guardé nada.")
+        return ConversationHandler.END
+    # confirm
+    reg = context.user_data.get("reg", {})
+    recs = load_json(config.RECRUITERS_FILE, {})
+    recs[str(user.id)] = {
+        **reg,
+        "username": user.username or "",
+        "registrado_en": datetime.date.today().isoformat(),
+    }
+    save_json(config.RECRUITERS_FILE, recs)
+    registered = load_registered()
+    if str(user.id) in registered:
+        registered[str(user.id)]["nombre"] = reg.get("nombre", "")
+        save_json(config.REGISTERED_FILE, registered)
+    context.user_data.pop("reg", None)
+    await query.edit_message_text(
+        "✅ Listo, ya quedaste registrado. Santiago ya tiene tus datos para "
+        "nómina."
+    )
+    if config.SANTIAGO_TELEGRAM_ID:
+        try:
+            await context.bot.send_message(
+                chat_id=config.SANTIAGO_TELEGRAM_ID,
+                text=(
+                    "🆕 Nuevo reclutador registrado:\n"
+                    f"Nombre: {reg.get('nombre', '')}\n"
+                    f"Cuenta/CLABE: {reg.get('cuenta', '')}\n"
+                    f"Ciudad: {reg.get('ciudad', '')}\n"
+                    f"Telegram: @{user.username or 'sin usuario'} (id {user.id})"
+                ),
+            )
+        except Exception:
+            pass
+    return ConversationHandler.END
+
+
+# ---------------------------------------------------------------------------
+# Capacitación
+# ---------------------------------------------------------------------------
+def training_keyboard(step: int) -> InlineKeyboardMarkup:
+    if step < len(TRAINING_STEPS) - 1:
+        return InlineKeyboardMarkup(
+            [[InlineKeyboardButton("Siguiente ➡️", callback_data=f"train:next:{step + 1}")]]
+        )
+    return InlineKeyboardMarkup(
+        [[InlineKeyboardButton("✅ Terminé la capacitación", callback_data="train:done")]]
+    )
+
+
+def training_text(step: int) -> str:
+    s = TRAINING_STEPS[step]
+    return f"{s['title']}\n\n{s['text']}"
+
+
+async def start_training(update, context, query=None) -> None:
+    target = query.message if query else update.message
+    await target.reply_text(training_text(0), reply_markup=training_keyboard(0))
+
+
+async def cmd_capacitacion(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if update.effective_chat.type != "private":
+        await update.message.reply_text(
+            "La capacitación es en privado, escríbeme directo."
+        )
+        return
+    if not is_allowed(update.effective_user.id):
+        await update.message.reply_text(NOT_REGISTERED_TEXT)
+        return
+    await start_training(update, context)
+
+
+async def train_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    await query.answer()
+    parts = query.data.split(":")
+    user = update.effective_user
+    if parts[1] == "done":
+        recs = load_json(config.RECRUITERS_FILE, {})
+        rec = recs.get(str(user.id), {})
+        rec["capacitacion"] = "completa"
+        rec["capacitacion_en"] = datetime.date.today().isoformat()
+        recs[str(user.id)] = rec
+        save_json(config.RECRUITERS_FILE, recs)
+        await query.edit_message_text(
+            "¡Listo! Terminaste la capacitación 🎉\n\n"
+            "Recuerda: capta, filtra, informa, registra, confirma y da "
+            "seguimiento. Si te queda alguna duda, pregúntame aquí mismo."
+        )
+        return
+    step = int(parts[2])
+    await query.edit_message_text(
+        training_text(step), reply_markup=training_keyboard(step)
+    )
+
+
+# ---------------------------------------------------------------------------
+# Ficha de candidato (/ficha) — la llena el RECLUTADOR, no el candidato.
+# ---------------------------------------------------------------------------
+async def ficha_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if update.effective_chat.type != "private":
+        return ConversationHandler.END
+    msg = await _entry_message(update)
+    if not is_allowed(update.effective_user.id):
+        await msg.reply_text(NOT_REGISTERED_TEXT)
+        return ConversationHandler.END
+    if not recruiter_name(update.effective_user.id):
+        await msg.reply_text(
+            "Antes de mandar fichas necesito tus datos. Usa /registrarme "
+            "primero (nombre, cuenta o CLABE y ciudad)."
+        )
+        return ConversationHandler.END
+    context.user_data["ficha"] = {
+        "reclutador": recruiter_name(update.effective_user.id)
+    }
+    await msg.reply_text(
+        "Vamos a armar la ficha de tu candidato. Te pido los datos uno por uno.\n\n"
+        "1 de 10 · Nombre completo del candidato:"
+    )
+    return FICHA_NOMBRE
+
+
+async def ficha_nombre(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    text = (update.message.text or "").strip()
+    if not valid_nombre(text):
+        await update.message.reply_text(
+            "Ese nombre no me suena completo. Escríbeme el nombre completo "
+            "del candidato."
+        )
+        return FICHA_NOMBRE
+    context.user_data["ficha"]["nombre"] = text
+    await update.message.reply_text("2 de 10 · Edad del candidato:")
+    return FICHA_EDAD
+
+
+async def ficha_edad(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    text = (update.message.text or "").strip()
+    if not valid_edad(text):
+        await update.message.reply_text(
+            "La edad debe ser un número entre 18 y 70. Escríbela de nuevo."
+        )
+        return FICHA_EDAD
+    context.user_data["ficha"]["edad"] = "".join(c for c in text if c.isdigit())
+    await update.message.reply_text("3 de 10 · Teléfono / WhatsApp del candidato:")
+    return FICHA_TELEFONO
+
+
+async def ficha_telefono(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    text = (update.message.text or "").strip()
+    if not valid_telefono(text):
+        await update.message.reply_text(
+            "Ese teléfono no me cuadra: son 10 dígitos (puedes poner +52 al "
+            "inicio). Escríbelo de nuevo."
+        )
+        return FICHA_TELEFONO
+    context.user_data["ficha"]["telefono"] = text
+    await update.message.reply_text("4 de 10 · Colonia donde vive el candidato:")
+    return FICHA_COLONIA
+
+
+async def ficha_colonia(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    text = (update.message.text or "").strip()
+    if len(text) < 3:
+        await update.message.reply_text("No te entendí. ¿En qué colonia vive?")
+        return FICHA_COLONIA
+    context.user_data["ficha"]["colonia"] = text
+    keyboard = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("PCN", callback_data="ficha:empresa:PCN"),
+                InlineKeyboardButton("NIDEC", callback_data="ficha:empresa:NIDEC"),
+            ]
+        ]
+    )
+    await update.message.reply_text(
+        "5 de 10 · ¿Para qué empresa es la entrevista?", reply_markup=keyboard
+    )
+    return FICHA_EMPRESA
+
+
+async def ficha_empresa_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    empresa = query.data.split(":")[2]
+    context.user_data["ficha"]["empresa"] = empresa
+    if empresa == "PCN":
+        buttons = [
+            [InlineKeyboardButton("Ayudante General", callback_data="ficha:puesto:Ayudante General")],
+            [InlineKeyboardButton("Montacarguista HS", callback_data="ficha:puesto:Montacarguista HS")],
+        ]
+    else:
+        buttons = [[InlineKeyboardButton("Ayudante General", callback_data="ficha:puesto:Ayudante General")]]
+    await query.edit_message_text(
+        f"Empresa: {empresa}\n\n6 de 10 · ¿Qué puesto?",
+        reply_markup=InlineKeyboardMarkup(buttons),
+    )
+    return FICHA_PUESTO
+
+
+async def ficha_puesto_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    puesto = query.data.split(":")[2]
+    context.user_data["ficha"]["puesto"] = puesto
+    await query.edit_message_text(
+        f"Puesto: {puesto}\n\n7 de 10 · ¿Qué fecha es la entrevista? (DD/MM, por ejemplo 05/12)"
+    )
+    return FICHA_FECHA
+
+
+async def ficha_fecha(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    text = (update.message.text or "").strip()
+    if not valid_fecha(text):
+        await update.message.reply_text(
+            "La fecha debe ser DD/MM, por ejemplo 05/12. Escríbela de nuevo."
+        )
+        return FICHA_FECHA
+    context.user_data["ficha"]["fecha"] = text
+    keyboard = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("9:00 a. m.", callback_data="ficha:hora:9:00"),
+                InlineKeyboardButton("10:00 a. m.", callback_data="ficha:hora:10:00"),
+            ]
+        ]
+    )
+    await update.message.reply_text(
+        "8 de 10 · ¿A qué hora es la cita?", reply_markup=keyboard
+    )
+    return FICHA_HORA
+
+
+async def ficha_hora_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    hora = query.data.split(":")[2]
+    context.user_data["ficha"]["hora"] = hora + " a. m."
+    keyboard = InlineKeyboardMarkup(
+        [[InlineKeyboardButton("AutoZone del centro de Apodaca", callback_data="ficha:punto:autozone")]]
+    )
+    await query.edit_message_text(
+        "9 de 10 · ¿Punto de encuentro?\n"
+        "Recuerda: el punto oficial es el AutoZone del centro de Apodaca, "
+        "el candidato NO va directo a la planta.",
+        reply_markup=keyboard,
+    )
+    return FICHA_PUNTO
+
+
+async def ficha_punto_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    context.user_data["ficha"]["punto"] = "AutoZone del centro de Apodaca"
+    await query.edit_message_text(
+        "10 de 10 · ¿Quién es el líder de este candidato?\n"
+        "Escribe el nombre o escribe «no» si no hay líder."
+    )
+    return FICHA_LIDER
+
+
+async def ficha_punto_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    text = (update.message.text or "").strip()
+    if len(text) < 3:
+        await update.message.reply_text(
+            "El punto oficial es el AutoZone del centro de Apodaca. Toca el "
+            "botón o escríbelo."
+        )
+        return FICHA_PUNTO
+    context.user_data["ficha"]["punto"] = text
+    await update.message.reply_text(
+        "10 de 10 · ¿Quién es el líder de este candidato?\n"
+        "Escribe el nombre o escribe «no» si no hay líder."
+    )
+    return FICHA_LIDER
+
+
+async def ficha_lider(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    text = (update.message.text or "").strip()
+    context.user_data["ficha"]["lider"] = "" if text.lower() == "no" else text
+    ficha = format_ficha(context.user_data["ficha"])
+    keyboard = InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("✅ Enviar a Santiago", callback_data="ficha:confirm")],
+            [InlineKeyboardButton("✏️ Empezar de nuevo", callback_data="ficha:restart")],
+            [InlineKeyboardButton("❌ Cancelar", callback_data="ficha:cancel")],
+        ]
+    )
+    await update.message.reply_text(
+        f"Revisa la ficha:\n\n{ficha}\n\n¿La mando a Santiago?",
+        reply_markup=keyboard,
+    )
+    return FICHA_CONFIRMAR
+
+
+async def ficha_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    action = query.data.split(":")[1]
+    if action == "restart":
+        context.user_data["ficha"] = {
+            "reclutador": recruiter_name(update.effective_user.id)
+        }
+        await query.edit_message_text(
+            "Va de nuevo.\n\n1 de 10 · Nombre completo del candidato:"
+        )
+        return FICHA_NOMBRE
+    if action == "cancel":
+        context.user_data.pop("ficha", None)
+        await query.edit_message_text("Cancelado, no guardé nada.")
+        return ConversationHandler.END
+    ficha = format_ficha(context.user_data.get("ficha", {}))
+    fichas = load_json(config.FICHAS_FILE, [])
+    fichas.append(
+        {
+            **context.user_data.get("ficha", {}),
+            "enviado_en": datetime.datetime.now().isoformat(timespec="seconds"),
+            "telegram_id": update.effective_user.id,
+        }
+    )
+    save_json(config.FICHAS_FILE, fichas)
+    context.user_data.pop("ficha", None)
+    sent = False
+    if config.SANTIAGO_TELEGRAM_ID:
+        try:
+            await context.bot.send_message(
+                chat_id=config.SANTIAGO_TELEGRAM_ID,
+                text=f"📋 Ficha nueva de {recruiter_name(update.effective_user.id) or update.effective_user.first_name}:\n\n{ficha}",
+            )
+            sent = True
+        except Exception:
+            sent = False
+    if sent:
+        await query.edit_message_text(f"✅ Ya se la mandé a Santiago:\n\n{ficha}")
+    else:
+        await query.edit_message_text(
+            "No pude mandársela a Santiago por Telegram. Guárdala y "
+            f"mándasela por WhatsApp:\n\n{ficha}"
+        )
+    return ConversationHandler.END
+
+
+# ---------------------------------------------------------------------------
+# Preguntas libres (Q&A con IA) — solo chat privado, solo registrados.
+# ---------------------------------------------------------------------------
+async def qa_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if update.effective_chat.type != "private":
+        return
+    user = update.effective_user
+    if not is_allowed(user.id):
+        await update.message.reply_text(NOT_REGISTERED_TEXT)
+        return
+    now = time.monotonic()
+    last = context.user_data.get("qa_last", 0)
+    if now - last < QA_COOLDOWN_SECONDS:
+        return
+    context.user_data["qa_last"] = now
+    question = (update.message.text or "").strip()
+    if not question:
+        return
+    await update.message.reply_chat_action("typing")
+    try:
+        answer = await ai.ask(question)
+    except Exception:
+        await update.message.reply_text(
+            "No pude consultar en este momento, inténtalo de nuevo en un rato."
+        )
+        return
+    await update.message.reply_text(answer)
+
+
+# ---------------------------------------------------------------------------
+# Grupos: solo comandos y menciones.
+# ---------------------------------------------------------------------------
+async def group_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    msg = update.message
+    if not msg or not msg.text:
+        return
+    bot_username = (context.bot.username or "").lower()
+    mentioned = f"@{bot_username}" in msg.text.lower() if bot_username else False
+    replied_to_bot = (
+        msg.reply_to_message
+        and msg.reply_to_message.from_user
+        and msg.reply_to_message.from_user.id == context.bot.id
+    )
+    if not (mentioned or replied_to_bot):
+        return
+    await msg.reply_text(
+        "Hola, en el grupo solo respondo comandos: /capacitacion, /ficha, "
+        "/registrarme y /ayuda. Para platicar, escríbeme en privado."
+    )
+
+
+# ---------------------------------------------------------------------------
+# /cancelar
+# ---------------------------------------------------------------------------
+async def cmd_cancelar(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    context.user_data.pop("reg", None)
+    context.user_data.pop("ficha", None)
+    await update.message.reply_text("Cancelado, no guardé nada.")
+    return ConversationHandler.END
+
+
+def build_handlers():
+    """Todos los handlers, en orden de prioridad."""
+    reg_conv = ConversationHandler(
+        entry_points=[
+            CommandHandler("registrarme", reg_start, filters=filters.ChatType.PRIVATE),
+            CallbackQueryHandler(reg_start, pattern=r"^menu:reg$"),
+        ],
+        states={
+            REG_NOMBRE: [MessageHandler(filters.TEXT & ~filters.COMMAND, reg_nombre)],
+            REG_CUENTA: [MessageHandler(filters.TEXT & ~filters.COMMAND, reg_cuenta)],
+            REG_CIUDAD: [MessageHandler(filters.TEXT & ~filters.COMMAND, reg_ciudad)],
+            REG_CONFIRMAR: [CallbackQueryHandler(reg_confirm_callback, pattern=r"^reg:(confirm|restart|cancel)$")],
+        },
+        fallbacks=[CommandHandler("cancelar", cmd_cancelar)],
+        allow_reentry=True,
+    )
+
+    ficha_conv = ConversationHandler(
+        entry_points=[
+            CommandHandler("ficha", ficha_start, filters=filters.ChatType.PRIVATE),
+            CallbackQueryHandler(ficha_start, pattern=r"^menu:ficha$"),
+        ],
+        states={
+            FICHA_NOMBRE: [MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_nombre)],
+            FICHA_EDAD: [MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_edad)],
+            FICHA_TELEFONO: [MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_telefono)],
+            FICHA_COLONIA: [MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_colonia)],
+            FICHA_EMPRESA: [CallbackQueryHandler(ficha_empresa_callback, pattern=r"^ficha:empresa:")],
+            FICHA_PUESTO: [CallbackQueryHandler(ficha_puesto_callback, pattern=r"^ficha:puesto:")],
+            FICHA_FECHA: [MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_fecha)],
+            FICHA_HORA: [CallbackQueryHandler(ficha_hora_callback, pattern=r"^ficha:hora:")],
+            FICHA_PUNTO: [
+                CallbackQueryHandler(ficha_punto_callback, pattern=r"^ficha:punto:"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_punto_text),
+            ],
+            FICHA_LIDER: [MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_lider)],
+            FICHA_CONFIRMAR: [CallbackQueryHandler(ficha_confirm_callback, pattern=r"^ficha:(confirm|restart|cancel)$")],
+        },
+        fallbacks=[CommandHandler("cancelar", cmd_cancelar)],
+        allow_reentry=True,
+    )
+
+    return [
+        CommandHandler("start", cmd_start),
+        CommandHandler("miid", cmd_miid),
+        CommandHandler("ayuda", cmd_ayuda),
+        CommandHandler("registrar", cmd_registrar, filters=filters.ChatType.PRIVATE),
+        CommandHandler("capacitacion", cmd_capacitacion),
+        CommandHandler("cancelar", cmd_cancelar),
+        CallbackQueryHandler(menu_callback, pattern=r"^menu:(cap|ayuda)$"),
+        CallbackQueryHandler(train_callback, pattern=r"^train:(next:\d+|done)$"),
+        reg_conv,
+        ficha_conv,
+        # Texto libre en privado = preguntas a la IA.
+        MessageHandler(
+            filters.TEXT & filters.ChatType.PRIVATE & ~filters.COMMAND, qa_text
+        ),
+        # En grupos: solo menciones/respuestas al bot.
+        MessageHandler(
+            filters.ChatType.GROUPS
+            & (filters.Entity(MessageEntity.MENTION) | filters.REPLY),
+            group_message,
+        ),
+    ]

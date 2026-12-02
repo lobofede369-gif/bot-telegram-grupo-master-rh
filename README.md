@@ -1,0 +1,157 @@
+# Bot de Telegram — Grupo Master RH (solo reclutadores)
+
+Bot de capacitación y apoyo para el equipo de reclutadores freelance de
+Grupo Master RH. Los candidatos **nunca** usan este bot: ellos siguen por
+WhatsApp. Es el reemplazo del bot de WhatsApp, que se apaga el 3 de diciembre
+de 2026.
+
+## Lo que hace (nada más)
+
+1. **Capacita** reclutadores nuevos paso a paso: pago y comisiones, PCN,
+   NIDEC, cómo presentarse, prospectar y dar seguimiento.
+2. **Responde dudas** del equipo (vacantes, sueldos, rutas, comisiones) con
+   Claude Sonnet 5.5 vía FableAI, usando solo la Guía de Incorporación
+   oficial. Si un dato no está en la guía, lo dice y no inventa.
+3. **Registra reclutadores nuevos**: nombre, cuenta o CLABE y ciudad, uno
+   por uno. Guarda los datos en `data/recruiters.json` y avisa a Santiago
+   por Telegram para la nómina.
+4. **Recibe fichas de candidatos del reclutador**: formulario de 10 datos
+   (incluye edad) y la ficha completa se la manda a Santiago por Telegram.
+
+En los grupos solo responde a comandos y a menciones directas. No publica
+en grupos ni busca candidatos.
+
+## Reglas que el bot respeta
+
+- Solo responde a los Telegram IDs que Santiago registra (allowlist).
+  Los demás reciben: «este bot es solo para el equipo, pídele a Santiago
+  que te registre».
+- Enseña **solo** las comisiones del reclutador (PCN $540/$600/$720/$840,
+  NIDEC $900). Nunca las cifras de lo que recibe Santiago.
+- El requisito de experiencia de NIDEC y su criterio de pago están
+  **sin confirmar** en la guía: el bot siempre dice que se confirman con
+  el coordinador, nunca inventa.
+- Entrevistas: lunes a jueves, 9:00 y 10:00 a. m., AutoZone del centro de
+  Apodaca. El candidato nunca va directo a la planta.
+- El nombre del bot es configurable (`BOT_DISPLAY_NAME`): Santiago elige
+  el nombre final después; el bot no usa el nombre del bot anterior.
+
+## Puesta en marcha (Santiago, desde el teléfono)
+
+### 1. Crea el bot en Telegram (2 minutos)
+1. En Telegram busca **@BotFather** y mándale `/newbot`.
+2. Nombre: el que elijas (por ejemplo "Asistente Grupo Master RH").
+3. Usuario: algo como `grupo_master_rh_bot` (debe terminar en `bot`).
+4. BotFather te da un **token**. Guárdalo, no lo pegues en ningún chat:
+   se pasa por el formulario seguro de Muse cuando te lo pida.
+
+### 2. Tu ID de Telegram
+1. En Telegram busca **@userinfobot** y mándale cualquier mensaje: te
+   responde con tu ID numérico.
+2. Ese número es `SANTIAGO_TELEGRAM_ID`.
+
+### 3. Clave de FableAI (para las respuestas de la IA)
+La clave que usa Muse **no** se puede copiar al bot: está guardada en el
+almacén seguro de Muse y solo funciona desde ahí. El bot necesita su
+propia clave como variable de entorno:
+- Opción A: crea una clave nueva en el panel de FableAI
+  (API Keys) y pásala por el formulario seguro de Muse.
+- Opción B: si guardaste la clave actual en algún lado, pásala por el
+  mismo formulario seguro. Nunca la pegues en el chat.
+
+### 4. Despliegue en Render (gratis)
+1. Sube esta carpeta a un repositorio de GitHub (o usa el deploy manual).
+2. En Render: **New → Web Service**, conecta el repo.
+3. Render detecta `render.yaml`: plan Free, `pip install -r requirements.txt`,
+   arranque `python bot.py`.
+4. En **Environment** agrega las variables (ver tabla abajo).
+5. Render asigna una URL pública (`RENDER_EXTERNAL_URL`): el bot la usa
+   para el webhook. No hay que configurar nada más.
+
+### 5. Registra a tus reclutadores
+1. Cada reclutador te pasa su ID: le piden al bot `/miid` (o a
+   @userinfobot) y te lo mandan por WhatsApp.
+2. Tú le escribes al bot: `/registrar <id> <nombre>`.
+   Ejemplo: `/registrar 123456789 Maribel Guerrero Reyes`
+3. El reclutador abre el bot, toca **📝 Registrarme** y deja nombre,
+   cuenta o CLABE y ciudad. Tú recibes el aviso con los 3 datos.
+
+### 6. El grupo de Telegram
+1. Crea el grupo en Telegram con tus reclutadores.
+2. Agrega al bot al grupo (debe ser administrador solo si quieres que
+   lea mensajes; no es necesario: responde a comandos y menciones).
+3. En el grupo el bot solo contesta a `/capacitacion`, `/ficha`,
+   `/registrarme`, `/ayuda` y cuando lo mencionan con @.
+
+## Variables de entorno
+
+| Variable | Obligatoria | Descripción |
+|---|---|---|
+| `TELEGRAM_BOT_TOKEN` | sí | Token de @BotFather |
+| `FABLEAI_API_KEY` | sí | Clave de FableAI (empieza con `sk-ant-fai-`) |
+| `SANTIAGO_TELEGRAM_ID` | sí | Tu ID numérico de Telegram |
+| `BOT_DISPLAY_NAME` | no | Nombre que muestra el bot (def: "Asistente Grupo Master RH") |
+| `RUN_MODE` | no | `webhook` (Render) o `polling` (pruebas locales) |
+| `PORT` | no | Puerto del webhook (Render lo pone solo) |
+| `FABLEAI_MODEL` | no | Def: `claude-sonnet-5-5` |
+| `RENDER_EXTERNAL_URL` | sí en webhook | La pone Render sola |
+
+## Comandos del bot
+
+| Comando | Quién | Qué hace |
+|---|---|---|
+| `/start` | todos | Menú principal (o aviso de no registrado) |
+| `/capacitacion` | registrado | Inducción en 5 pasos con botones |
+| `/ficha` | registrado | Ficha de candidato en 10 preguntas |
+| `/registrarme` | registrado | Registro para nómina (3 datos) |
+| `/miid` | cualquiera | Muestra tu ID de Telegram |
+| `/registrar <id> [nombre]` | solo Santiago | Da acceso a un reclutador |
+| `/ayuda` | registrado | Lista de comandos |
+| `/cancelar` | en conversación | Cancela lo que estés haciendo |
+
+## Archivos
+
+```
+bot.py            Entrada: webhook (Render) o polling (local)
+config.py         Variables de entorno
+handlers.py       Menú, registro, capacitación, fichas, Q&A, admin, grupos
+ai.py             Cliente FableAI (claude-sonnet-5-5)
+texts.py          Capacitación + base de conocimiento (solo cifras del reclutador)
+validation.py     Validadores y formato de ficha
+store.py          JSON local (data/*.json)
+data/             registered.json (allowlist), recruiters.json, fichas.json
+tests/            test_bot.py (validadores y seguridad de contenido),
+                  test_flows.py (flujos completos simulados)
+render.yaml       Servicio web gratis de Render
+requirements.txt  python-telegram-bot[webhooks], httpx
+```
+
+## Pruebas locales
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python tests/test_bot.py      # validadores + contenido seguro
+python tests/test_flows.py    # registro, capacitación y ficha simulados
+TELEGRAM_BOT_TOKEN=x FABLEAI_API_KEY=x SANTIAGO_TELEGRAM_ID=1 \
+  RUN_MODE=polling python bot.py   # prueba con Telegram real
+```
+
+## Notas y pendientes
+
+- Los datos en `data/*.json` viven en el disco de Render: en el plan
+  gratis el disco es efímero y se reinicia con cada redespliegue. La
+  sincronización con Google Sheets queda para una versión posterior.
+- El bot no contesta a desconocidos ni a candidatos. Si un reclutador
+  cambia de teléfono, su ID de Telegram no cambia: sigue registrado.
+- Si FableAI se queda sin crédito, las preguntas libres fallan con aviso;
+  la capacitación, el registro y las fichas siguen funcionando.
+```
+
+## Verificación final
+
+```bash
+python -m py_compile bot.py config.py store.py validation.py texts.py ai.py handlers.py
+python tests/test_bot.py
+python tests/test_flows.py
+```

@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: bot-telegram-grupo-master-rh
+    env: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python bot.py
+    envVars:
+      - key: RUN_MODE
+        value: webhook
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: FABLEAI_API_KEY
+        sync: false
+      - key: SANTIAGO_TELEGRAM_ID
+        sync: false
+      - key: BOT_DISPLAY_NAME
+        value: Master RH
