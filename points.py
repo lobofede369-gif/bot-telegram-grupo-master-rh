@@ -3,10 +3,9 @@
 SOLO para la sugerencia automática de la ficha (/ficha): a partir de la
 colonia del candidato, el bot sugiere el punto de reclutamiento más
 cercano con su hora de cita y, si hay una ruta diaria verificada cerca
-de esa colonia, lo anota. Esta es la ÚNICA parte del bot que contiene
-puntos de reclutamiento y paradas de transporte: las páginas de
-/vacantes y las respuestas libres siguen sin listarlos y derivan
-cualquier pregunta de rutas o puntos a Santiago.
+de esa colonia, lo anota. Los puntos de reclutamiento viven solo aquí
+y en routes.py (que además trae las rutas de las 4 empresas para el
+Q&A): las páginas de /vacantes siguen sin listarlos.
 
 Fuentes:
 - Puntos, referencias y horas de salida: puntos-reclutamiento-cedis.json

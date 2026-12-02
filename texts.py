@@ -5,12 +5,13 @@ Santiago confirmó para el reclutador). Nunca las cifras de lo que recibe
 Santiago de Grupo Master RH: no aparecen en este archivo ni en ningún texto
 que vea un reclutador.
 
-REGLA DURA 2: rutas y puntos de reclutamiento NO van en este archivo.
-Las rutas, los puntos y las horas de salida se confirman con Santiago;
-el bot nunca los lista ni los inventa. El punto de reunión para las
-entrevistas de PCN y NIDEC (AutoZone del centro de Apodaca) sí se
-menciona en la capacitación y en la ficha, porque es el punto fijo de
-entrevista, no un punto de reclutamiento.
+REGLA DURA 2: rutas y puntos de reclutamiento NO se listan en este
+archivo. Las rutas de las 4 empresas las contesta el bot con los datos
+verificados de routes.py; los puntos de CEDIS se sugieren solo en la
+ficha. El punto de reunión para las entrevistas de PCN, NIDEC y PIASA
+(AutoZone del centro de Apodaca) sí se menciona en la capacitación y
+en la ficha, porque es el punto fijo de entrevista, no un punto de
+reclutamiento.
 """
 from config import BOT_DISPLAY_NAME
 
@@ -70,9 +71,11 @@ TRAINING_STEPS: list[dict] = [
             "• Documentación completa y actualizada.\n"
             "• INE física.\n"
             "• Que la ruta y el punto de reclutamiento le queden accesibles: "
-            "pregúntale dónde vive y si puede llegar al punto. Las rutas y "
-            "los puntos se confirman con Santiago: no inventes un punto ni "
-            "una hora.\n\n"
+            "pregúntale dónde vive y si puede llegar al punto. Las rutas "
+            "de las 4 empresas te las contesto aquí mismo cuando me "
+            "preguntes por una colonia o municipio; los puntos de CEDIS "
+            "te los sugiero en la ficha. No inventes un punto ni una "
+            "hora.\n\n"
             "Para CEDIS, en la ficha yo te sugiero el punto más cercano según "
             "su colonia, con su hora de cita. Si no reconozco la colonia, el "
             "punto se confirma con Santiago.\n\n"
@@ -321,8 +324,12 @@ COMPANY_PAGES: dict[str, dict] = {
             "• Exámenes médicos: antidoping, presión, alcoholímetro y vista.\n"
             "• Inducción de un día (lunes, martes y miércoles). Uniformes y "
             "EPP por la empresa.\n\n"
-            "El punto, el horario y los documentos de la entrevista se "
-            "confirman con el coordinador."
+            "ENTREVISTA\n"
+            "• Punto de reunión: AutoZone del centro de Apodaca, lunes a "
+            "jueves 9:00 y 10:00 a. m. (igual que NIDEC). El candidato no "
+            "va directo a la planta.\n"
+            "• Los documentos para la entrevista se confirman con el "
+            "coordinador."
         ),
     },
 }
@@ -330,7 +337,8 @@ COMPANY_PAGES: dict[str, dict] = {
 # ---------------------------------------------------------------------------
 # Base de conocimiento para las respuestas libres (mismo contenido, resumido).
 # Se inyecta en el prompt del modelo. Sin cifras de Santiago.
-# Sin rutas, puntos de reclutamiento ni horas de salida.
+# Las rutas las responde el bot con routes.py; aquí solo va la regla de
+# derivar a Santiago cuando no hay dato confirmado.
 # ---------------------------------------------------------------------------
 GUIDE_KNOWLEDGE = """
 Grupo Master RH — vacantes: PCN, NIDEC, CEDIS Salinas (Human Element) y
@@ -448,10 +456,12 @@ ENTREVISTAS (PCN y NIDEC):
 - Horarios: lunes a jueves, 9:00 y 10:00 a. m. Confirmar siempre el día
   exacto con coordinación.
 
-RUTAS Y PUNTOS DE RECLUTAMIENTO: no están en esta guía. Si un reclutador
-pregunta por una ruta, un punto de reclutamiento o una hora de salida, di
-que las rutas y los puntos se confirman con Santiago y ofrece preguntarle.
-Nunca inventes un punto, una ruta ni una hora.
+RUTAS DE TRANSPORTE: las rutas de las 4 empresas las contesto yo mismo
+con los datos verificados del croquis. Si un reclutador pregunta por
+una ruta, dile que me pregunte por la colonia o el municipio y la
+empresa, y yo le digo si hay ruta, la parada y la hora. Si no tengo el
+dato confirmado, digo que se confirma con Santiago. Nunca inventes un
+punto, una ruta ni una hora.
 
 DOCUMENTOS (PCN/NIDEC, en copias): INE o pasaporte vigente, acta de
 nacimiento, CURP, NSS, Constancia de Situación Fiscal (RFC), comprobante de

@@ -23,6 +23,7 @@ from telegram.ext import (
 
 import ai
 import config
+import routes
 from points import suggest_cedis_point, texto_sugerencia
 from store import load_json, save_json
 from texts import (
@@ -191,8 +192,10 @@ async def cmd_ayuda(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "CLABE, ciudad)\n"
         "• /miid — ver tu ID de Telegram\n"
         "• /cancelar — cancela lo que estés haciendo\n\n"
-        "También puedes escribirme tu duda directamente y te contesto. Las "
-        "rutas y los puntos de reclutamiento se confirman con Santiago.",
+        "También puedes escribirme tu duda directamente y te contesto. "
+        "Las rutas de las 4 empresas te las contesto aquí mismo: "
+        "pregúntame si hay ruta en una colonia o municipio y para qué "
+        "empresa. Los puntos de CEDIS te los sugiero en la ficha.",
     )
 
 
@@ -834,6 +837,25 @@ async def qa_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     context.user_data["qa_last"] = now
     question = (update.message.text or "").strip()
     if not question:
+        return
+    # Preguntas de rutas: respuesta determinista con los datos
+    # verificados del croquis (routes.py), sin pasar por la IA.
+    # Sin empresa clara, se pregunta cuál es; "transporte" a secas
+    # puede ser el apoyo de NIDEC, así que solo se trata como ruta si
+    # hay un lugar con dato verificado.
+    empresa = routes.detectar_empresa(question)
+    if routes.es_pregunta_ruta(question):
+        if empresa is None:
+            await update.message.reply_text(routes.TEXTO_SIN_EMPRESA)
+            return
+        await update.message.reply_text(routes.texto_ruta(empresa, question))
+        return
+    if (
+        empresa is not None
+        and "transporte" in routes.normalizar(question)
+        and routes.tiene_dato_ruta(empresa, question)
+    ):
+        await update.message.reply_text(routes.texto_ruta(empresa, question))
         return
     await update.message.reply_chat_action("typing")
     try:

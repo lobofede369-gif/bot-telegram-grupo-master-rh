@@ -4,13 +4,22 @@ Modos (variable RUN_MODE):
 - webhook (por defecto, para Render): recibe updates por HTTPS.
 - polling (para pruebas locales): hace long-polling a Telegram.
 
+En webhook el servidor es un aiohttp propio (python-telegram-bot 21 no
+permite inyectar rutas en su servidor): POST /<token> recibe los
+updates de Telegram y GET /health responde "ok" para el monitoreo de
+disponibilidad (UptimeRobot). Cualquier otra ruta devuelve 404.
+
 Variables de entorno obligatorias:
   TELEGRAM_BOT_TOKEN, FABLEAI_API_KEY, SANTIAGO_TELEGRAM_ID
 En modo webhook también: RENDER_EXTERNAL_URL (Render la inyecta sola).
 Opcionales: BOT_DISPLAY_NAME, FABLEAI_MODEL, RUN_MODE, PORT.
 """
+import asyncio
 import logging
+import signal
 
+from aiohttp import web
+from telegram import Update
 from telegram.ext import Application
 
 import config
@@ -22,6 +31,73 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+ALLOWED_UPDATES = ["message", "callback_query"]
+
+
+def build_application() -> Application:
+    """Crea la aplicación de python-telegram-bot con todos los handlers."""
+    app = Application.builder().token(config.TELEGRAM_BOT_TOKEN).build()
+    for handler in build_handlers():
+        app.add_handler(handler)
+    return app
+
+
+def make_web_app(ptb_app) -> web.Application:
+    """Aplicación web: POST /<token> (webhook de Telegram) + GET /health.
+
+    Cualquier otra ruta (incluido GET /) devuelve 404, como antes.
+    """
+    async def handle_health(request):
+        return web.Response(text="ok")
+
+    async def handle_webhook(request):
+        token = request.match_info["token"]
+        if token != config.TELEGRAM_BOT_TOKEN:
+            return web.Response(status=404)
+        try:
+            data = await request.json()
+            update = Update.de_json(data, ptb_app.bot)
+        except Exception:
+            return web.Response(status=400)
+        if update is None:
+            return web.Response(status=400)
+        await ptb_app.update_queue.put(update)
+        return web.Response(text="ok")
+
+    app = web.Application()
+    app.router.add_get("/health", handle_health)
+    app.router.add_post("/{token}", handle_webhook)
+    return app
+
+
+async def run_webhook_server(ptb_app) -> None:
+    """Levanta el servidor webhook y corre hasta SIGINT/SIGTERM."""
+    web_app = make_web_app(ptb_app)
+    runner = web.AppRunner(web_app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", config.PORT)
+    await ptb_app.initialize()
+    await ptb_app.bot.set_webhook(
+        url=f"{config.WEBHOOK_BASE_URL}/{config.TELEGRAM_BOT_TOKEN}",
+        allowed_updates=ALLOWED_UPDATES,
+    )
+    await ptb_app.start()
+    await site.start()
+    logger.info(
+        "Modo webhook en puerto %s: %s (health en /health)",
+        config.PORT,
+        config.WEBHOOK_BASE_URL,
+    )
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, stop.set)
+    await stop.wait()
+    await site.stop()
+    await runner.cleanup()
+    await ptb_app.stop()
+    await ptb_app.shutdown()
+
 
 def main() -> None:
     missing = config.check_required()
@@ -31,23 +107,13 @@ def main() -> None:
             + ". Revisa el README."
         )
 
-    app = Application.builder().token(config.TELEGRAM_BOT_TOKEN).build()
-    for handler in build_handlers():
-        app.add_handler(handler)
+    app = build_application()
 
     if config.RUN_MODE == "polling":
         logger.info("Modo polling (pruebas locales).")
-        app.run_polling(allowed_updates=["message", "callback_query"])
+        app.run_polling(allowed_updates=ALLOWED_UPDATES)
     else:
-        webhook_url = f"{config.WEBHOOK_BASE_URL}/{config.TELEGRAM_BOT_TOKEN}"
-        logger.info("Modo webhook en puerto %s: %s", config.PORT, webhook_url)
-        app.run_webhook(
-            listen="0.0.0.0",
-            port=config.PORT,
-            url_path=config.TELEGRAM_BOT_TOKEN,
-            webhook_url=webhook_url,
-            allowed_updates=["message", "callback_query"],
-        )
+        asyncio.run(run_webhook_server(app))
 
 
 if __name__ == "__main__":

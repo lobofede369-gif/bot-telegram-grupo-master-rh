@@ -14,12 +14,15 @@ de 2026.
    los hace: no publica ni se une a grupos.
 2. **Muestra una página por empresa** (/vacantes): PCN, NIDEC, CEDIS
    Salinas y PIASA, con prestaciones, horarios y cómo se paga la nómina.
-   Sin rutas ni puntos de reclutamiento: esos se confirman con Santiago.
+   Sin rutas ni puntos de reclutamiento: las rutas se preguntan
+   directamente al bot (punto 3).
 3. **Responde dudas** del equipo (vacantes, sueldos, comisiones) con
    Claude Sonnet 5.5 vía FableAI, usando solo la guía oficial y las
    páginas de vacantes. Si un dato no está en la guía, lo dice y no
-   inventa. Si preguntan por una ruta o un punto, dice que se confirma
-   con Santiago.
+   inventa. Las preguntas de rutas de las 4 empresas las contesta el
+   bot mismo con los datos verificados del croquis (sin pasar por la
+   IA): si no tiene el dato confirmado, dice que se confirma con
+   Santiago y nunca inventa una parada, una ruta ni una hora.
 4. **Registra reclutadores nuevos**: nombre, cuenta o CLABE y ciudad, uno
    por uno. Guarda los datos en `data/recruiters.json` y avisa a Santiago
    por Telegram para la nómina.
@@ -46,16 +49,21 @@ en grupos ni busca candidatos.
   NIDEC $900, CEDIS $500 fijo pagado los domingos, PIASA $500 fijo).
   Nunca las cifras de lo que recibe Santiago.
 - Las rutas y los puntos de reclutamiento **no están en las páginas
-  de /vacantes ni en las respuestas libres**: si un reclutador pregunta
-  por una ruta o un punto, el bot dice que se confirman con Santiago.
-  Excepción: solo en la ficha de CEDIS el bot sugiere el punto más
-  cercano según la colonia (con su hora de cita y su recorrido) y anota
-  si hay una ruta diaria verificada cerca; si el punto queda lejos, lo
-  marca y el reclutador lo confirma con el candidato. Los puntos y las
-  paradas viven solo en `points.py` (tabla verificada del flyer y del
-  croquis) y nunca se listan en otro lado. Solo el punto de reunión para
-  entrevistas de PCN, NIDEC y PIASA (AutoZone del centro de Apodaca)
-  aparece en la capacitación y en la ficha.
+  de /vacantes ni en la capacitación ni en las respuestas libres de la
+  IA**: las rutas se contestan solo como respuesta directa a una
+  pregunta de ruta, con los datos verificados de `routes.py` (CEDIS:
+  croquis de 22 rutas; NIDEC: Tréboles y Santa Elena; PCN: solo
+  municipios con transporte; PIASA: 4 rutas del croquis de octubre
+  2026). Si el dato no está verificado, el bot dice que se confirma
+  con Santiago. Excepción: solo en la ficha de CEDIS el bot sugiere el
+  punto más cercano según la colonia (con su hora de cita y su
+  recorrido) y anota si hay una ruta diaria verificada cerca; si el
+  punto queda lejos, lo marca y el reclutador lo confirma con el
+  candidato. Los puntos y las paradas viven solo en `points.py` (tabla
+  verificada del flyer y del croquis) y en `routes.py`, y nunca se
+  listan en otro lado. Solo el punto de reunión para entrevistas de
+  PCN, NIDEC y PIASA (AutoZone del centro de Apodaca) aparece en la
+  capacitación, en la ficha y en las páginas de esas empresas.
 - El requisito de experiencia de NIDEC y su criterio de pago están
   **sin confirmar** en la guía: el bot siempre dice que se confirman con
   el coordinador, nunca inventa. Lo mismo para los documentos de
@@ -146,7 +154,8 @@ propia clave como variable de entorno:
 ## Archivos
 
 ```
-bot.py            Entrada: webhook (Render) o polling (local)
+bot.py            Entrada: webhook (Render) o polling (local);
+                  en webhook sirve POST /<token> y GET /health
 config.py         Variables de entorno
 handlers.py       Menú, registro, capacitación, fichas, Q&A, admin, grupos
 ai.py             Cliente FableAI (claude-sonnet-5-5)
@@ -154,6 +163,9 @@ texts.py          Capacitación (12 pasos) + páginas por empresa + base de
                   conocimiento (solo cifras del reclutador, sin rutas/puntos)
 points.py         Tabla de puntos CEDIS + notas de ruta diaria verificada,
                   solo para la sugerencia automática de la ficha
+routes.py         Rutas verificadas de las 4 empresas (CEDIS, NIDEC, PCN,
+                  PIASA) + respuestas de ruta para el Q&A; nunca se
+                  listan en páginas ni en la capacitación
 validation.py     Validadores y formato de ficha
 store.py          JSON local (data/*.json)
 data/             registered.json (allowlist), recruiters.json, fichas.json
@@ -181,9 +193,12 @@ TELEGRAM_BOT_TOKEN=x FABLEAI_API_KEY=x SANTIAGO_TELEGRAM_ID=1 \
   sincronización con Google Sheets queda para una versión posterior.
 - PIASA: su punto y horario de entrevista son los mismos que NIDEC
   (AutoZone, lun-jue 9:00 y 10:00 a. m.), confirmados por Santiago; van
-  en la capacitación y en la ficha, pero NO en su página de /vacantes.
+  en la capacitación, en la ficha y en su página de /vacantes.
   Los documentos para la entrevista de PIASA siguen pendientes de
   confirmar.
+- `GET /health` responde 200 `ok`: sirve para el ping de UptimeRobot
+  que mantiene despierto el servicio gratis de Render (se duerme a los
+  15 minutos sin tráfico).
 - El bot no contesta a desconocidos ni a candidatos. Si un reclutador
   cambia de teléfono, su ID de Telegram no cambia: sigue registrado.
 - Si FableAI se queda sin crédito, las preguntas libres fallan con aviso;
@@ -193,7 +208,7 @@ TELEGRAM_BOT_TOKEN=x FABLEAI_API_KEY=x SANTIAGO_TELEGRAM_ID=1 \
 ## Verificación final
 
 ```bash
-python -m py_compile bot.py config.py store.py validation.py texts.py ai.py handlers.py points.py
+python -m py_compile bot.py config.py store.py validation.py texts.py ai.py handlers.py points.py routes.py
 python tests/test_bot.py
 python tests/test_flows.py
 ```
