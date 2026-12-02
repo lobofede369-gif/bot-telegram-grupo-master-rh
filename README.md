@@ -195,8 +195,21 @@ propia clave como variable de entorno:
 | `/miid` | cualquiera | Muestra tu ID de Telegram |
 | `/registrar <id> [nombre]` | solo Santiago | Da acceso a un reclutador |
 | `/resumen` | solo Santiago | Resumen del día (fichas, capacitación, borradores, estimado de la semana); también se manda solo cada noche a las 21:00 CDMX |
-| `/ayuda` | registrado | Lista de comandos |
+| `/ayuda` | registrado | Qué hace el bot + ejemplos de preguntas |
 | `/cancelar` | en conversación | Cancela lo que estés haciendo |
+
+En el chat privado siempre hay un **teclado de botones** abajo
+(📋 Nueva ficha, 🎓 Capacitación, 🏭 Vacantes, 📊 Mi avance,
+❓ Ayuda; Santiago ve además 📄 Resumen): no hace falta acordarse de
+ningún comando. También se puede escribir normal: "quiero hacer una
+ficha", "quiero capacitarme", "qué vacantes hay", "cuánto llevo
+ganado" o "ayuda" arrancan el flujo. Las preguntas de verdad
+("¿cuánto pagan en CEDIS?", "¿hay ruta en Apodaca?") las contesta el
+bot como siempre, no se secuestran. Tocar un botón a mitad de una
+ficha o un registro cambia de flujo; escribir un dato a mitad de
+ficha sigue guardándose como dato. Al terminar cada flujo el bot
+pregunta "¿Qué más necesitas?" con el teclado. En los grupos no hay
+teclado y el bot sigue igual de callado (solo comandos y menciones).
 
 ## Archivos
 

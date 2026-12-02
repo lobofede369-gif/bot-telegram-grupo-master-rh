@@ -5,13 +5,16 @@ En grupos el bot solo responde a comandos y a menciones directas.
 """
 import datetime
 import logging
+import re
 import time
 from zoneinfo import ZoneInfo
 
 from telegram import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    KeyboardButton,
     MessageEntity,
+    ReplyKeyboardMarkup,
     Update,
 )
 from telegram.ext import (
@@ -34,7 +37,7 @@ from memory import (
     texto_dinero,
     texto_resumen,
 )
-from points import suggest_cedis_point, texto_sugerencia
+from points import normalizar, suggest_cedis_point, texto_sugerencia
 from store import (
     clear_draft,
     get_meta,
@@ -144,6 +147,245 @@ def main_menu_keyboard() -> InlineKeyboardMarkup:
     )
 
 
+# ---------------------------------------------------------------------------
+# Teclado persistente + lenguaje natural (uso intuitivo, sin comandos).
+#
+# El menú de arriba es inline: queda pegado a un mensaje y se pierde
+# cuando la conversación avanza. El teclado de abajo (ReplyKeyboardMarkup)
+# siempre está visible en el chat privado, así el reclutador solo toca
+# un botón o escribe normal, sin acordarse de ningún comando.
+# ---------------------------------------------------------------------------
+BTN_FICHA = "📋 Nueva ficha"
+BTN_CAP = "🎓 Capacitación"
+BTN_VAC = "🏭 Vacantes"
+BTN_AVANCE = "📊 Mi avance"
+BTN_AYUDA = "❓ Ayuda"
+BTN_RESUMEN = "📄 Resumen"
+
+# Texto exacto del botón -> flujo que arranca.
+MENU_BUTTONS = {
+    BTN_FICHA: "ficha",
+    BTN_CAP: "capacitacion",
+    BTN_VAC: "vacantes",
+    BTN_AVANCE: "avance",
+    BTN_AYUDA: "ayuda",
+    BTN_RESUMEN: "resumen",
+}
+
+_MENU_BUTTONS_RE = r"\A(" + "|".join(re.escape(b) for b in MENU_BUTTONS) + r")\Z"
+
+
+def reply_keyboard(user_id: int) -> ReplyKeyboardMarkup:
+    """Teclado persistente: siempre visible en el chat privado.
+    Santiago ve un botón extra, Resumen."""
+    rows = [
+        [KeyboardButton(BTN_FICHA), KeyboardButton(BTN_CAP)],
+        [KeyboardButton(BTN_VAC), KeyboardButton(BTN_AVANCE)],
+        [KeyboardButton(BTN_AYUDA)],
+    ]
+    if is_santiago(user_id):
+        rows.append([KeyboardButton(BTN_RESUMEN)])
+    return ReplyKeyboardMarkup(
+        rows, resize_keyboard=True, one_time_keyboard=False
+    )
+
+
+MENU_FOOTER_TEXT = "¿Qué más necesitas?"
+
+AYUDA_TEXT = (
+    "Esto es lo que puedo hacer por ti:\n"
+    "• 📋 Nueva ficha — armo la ficha de tu candidato y se la mando a Santiago\n"
+    "• 🎓 Capacitación — la inducción en 12 pasos, a tu ritmo\n"
+    "• 🏭 Vacantes — prestaciones, horarios y nómina de PCN, NIDEC, CEDIS y PIASA\n"
+    "• 📊 Mi avance — tu capacitación, tus fichas y cuánto llevas ganado\n"
+    "• ❓ Ayuda — este mensaje\n\n"
+    "También puedes escribirme tu duda directamente. Por ejemplo:\n"
+    "• «¿Hay ruta en Apodaca para CEDIS?»\n"
+    "• «¿Cuánto pagan en NIDEC?»\n"
+    "• «¿Qué documentos piden para CEDIS?»\n\n"
+    "Toca un botón de abajo o escríbeme normal, como si platicáramos."
+)
+
+
+async def send_menu_footer(message, user_id: int, extra: str = "") -> None:
+    """Regreso al menú: pregunta corta + teclado persistente, para que
+    el usuario nunca se quede sin saber qué sigue."""
+    text = MENU_FOOTER_TEXT
+    if extra:
+        text += f"\n\n{extra}"
+    await message.reply_text(text, reply_markup=reply_keyboard(user_id))
+
+
+# Intenciones por palabras (frases y palabras sueltas, ya normalizadas:
+# minúsculas, sin acentos). Se revisan en este orden: el flujo concreto
+# gana sobre la ayuda genérica ("ayúdame a hacer una ficha" -> ficha).
+_INTENCIONES: list[tuple[str, list[str], set[str]]] = [
+    (
+        "ficha",
+        [
+            "hacer una ficha", "hacer ficha", "nueva ficha", "mandar ficha",
+            "mandar una ficha", "mandar la ficha", "quiero una ficha",
+            "armar una ficha", "armar ficha", "llenar una ficha",
+            "llenar ficha", "crear una ficha", "empezar una ficha",
+            "ficha de candidato", "ficha del candidato", "pasar una ficha",
+        ],
+        {"ficha"},
+    ),
+    (
+        "capacitacion",
+        [
+            "quiero capacitarme", "quiero capacitar", "capacitarme",
+            "la capacitacion", "empezar la capacitacion",
+            "hacer la capacitacion", "terminar la capacitacion",
+        ],
+        {"capacitacion", "entrenamiento", "curso"},
+    ),
+    (
+        "vacantes",
+        [
+            "ver vacantes", "ver las vacantes", "que vacantes hay",
+            "cuales vacantes hay", "que empresas hay",
+        ],
+        {"vacantes", "empresas"},
+    ),
+    (
+        "avance",
+        [
+            "mi avance", "cuanto llevo", "cuanto llevo ganado",
+            "mis fichas", "cuantas fichas", "mis candidatos",
+            "cuanto gano", "cuanto voy ganando", "cuanto me van a pagar",
+        ],
+        {"avance"},
+    ),
+    (
+        "resumen",
+        ["el resumen", "ver el resumen", "mandame el resumen",
+         "pasame el resumen"],
+        {"resumen"},
+    ),
+    (
+        "ayuda",
+        [
+            "que puedes hacer", "que sabes hacer", "como funciona",
+            "como se usa", "para que sirves",
+        ],
+        {"ayuda", "ayudame"},
+    ),
+]
+
+
+def detectar_intencion(texto: str) -> str | None:
+    """Intención de flujo en un mensaje libre, o None si es una
+    pregunta (que debe contestar el Q&A). Solo intenciones claras:
+    ante la duda, se deja pasar al Q&A y no se secuestra la pregunta."""
+    t = normalizar(texto or "")
+    if not t:
+        return None
+    palabras = set(t.split())
+    for intent, frases, words in _INTENCIONES:
+        if any(f in t for f in frases):
+            return intent
+        if palabras & words:
+            return intent
+    return None
+
+
+# --- Cambio de flujo: terminar la conversación activa ----------------------
+# python-telegram-bot no expone una API pública para terminar una
+# conversación desde fuera de su propio handler, y los ConversationHandler
+# se comen cualquier texto como dato del flujo activo. Por eso el cambio
+# de flujo (botón o palabra clave) termina las conversaciones vivas con
+# _update_state(END) y registra el estado nuevo del flujo que arranca.
+# Versión fijada: python-telegram-bot 21.x (ver requirements.txt).
+_CONVERSATIONS: list = []
+_FICHA_CONV = None
+_REG_CONV = None
+
+
+def _conversation_key(update) -> tuple | None:
+    chat = update.effective_chat
+    user = update.effective_user
+    if chat is None or user is None:
+        return None
+    chat_id = getattr(chat, "id", None)
+    user_id = getattr(user, "id", None)
+    if chat_id is None or user_id is None:
+        return None
+    return (chat_id, user_id)
+
+
+def _cancel_active_conversations(update) -> None:
+    """Termina cualquier ficha o registro a medias para este chat y
+    usuario, para que el siguiente mensaje no se lo coma un flujo viejo.
+    El borrador de la ficha NO se borra: sigue guardado y /ficha lo
+    retoma donde iba."""
+    key = _conversation_key(update)
+    if key is None:
+        return
+    for conv in _CONVERSATIONS:
+        conv._update_state(ConversationHandler.END, key)
+
+
+def _record_conversation_state(conv, update, state) -> None:
+    """Registra el estado de una conversación arrancada desde fuera del
+    ConversationHandler (botón del teclado o palabra clave)."""
+    key = _conversation_key(update)
+    if conv is None or key is None:
+        return
+    conv._update_state(state, key)
+
+
+async def _start_flow(intent: str, update, context) -> None:
+    """Arranca el flujo de una intención (botón o palabra clave)."""
+    if not is_allowed(update.effective_user.id):
+        await update.message.reply_text(NOT_REGISTERED_TEXT)
+        return
+    if intent == "ficha":
+        state = await ficha_start(update, context)
+        _record_conversation_state(_FICHA_CONV, update, state)
+    elif intent == "capacitacion":
+        await start_training(update, context)
+    elif intent == "vacantes":
+        await cmd_vacantes(update, context)
+    elif intent == "avance":
+        await cmd_avance(update, context)
+    elif intent == "ayuda":
+        await cmd_ayuda(update, context)
+    elif intent == "resumen":
+        await cmd_resumen(update, context)
+
+
+async def menu_button_handler(update, context) -> None:
+    """Botones del teclado persistente: ganan siempre, incluso a mitad
+    de una ficha o un registro. Termina el flujo anterior y arranca el
+    elegido. Solo chat privado: en grupos nunca se manda el teclado."""
+    if update.effective_chat.type != "private":
+        return
+    text = (update.message.text or "").strip()
+    intent = MENU_BUTTONS.get(text)
+    if intent is None:
+        return
+    _cancel_active_conversations(update)
+    await _start_flow(intent, update, context)
+
+
+async def keyword_router(update, context) -> None:
+    """Texto libre en privado: intenciones por palabras (sin comandos) o
+    preguntas a la IA. Va DESPUÉS de los ConversationHandler: si hay una
+    conversación activa, el texto se lo come ella como dato y el router
+    ni lo ve. En estados que solo esperan botones, una pregunta sí llega
+    aquí y se contesta sin cancelar la conversación."""
+    if update.effective_chat.type != "private":
+        return
+    text = (update.message.text or "").strip()
+    intent = detectar_intencion(text)
+    if intent is None:
+        await qa_text(update, context)
+        return
+    _cancel_active_conversations(update)
+    await _start_flow(intent, update, context)
+
+
 def companies_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
@@ -208,6 +450,7 @@ async def cmd_avance(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         await update.message.reply_text(NOT_REGISTERED_TEXT)
         return
     await update.message.reply_text(avance_text_for(update.effective_user.id))
+    await send_menu_footer(update.message, update.effective_user.id)
 
 
 # ---------------------------------------------------------------------------
@@ -284,6 +527,10 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             santiago_menu_text(),
             reply_markup=main_menu_keyboard(),
         )
+        await update.message.reply_text(
+            "👇 Estos botones siempre están abajo, tócalos cuando quieras.",
+            reply_markup=reply_keyboard(user.id),
+        )
         return
     if not is_allowed(user.id):
         await update.message.reply_text(NOT_REGISTERED_TEXT)
@@ -291,6 +538,10 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     nombre = recruiter_name(user.id) or (user.first_name or "reclutador")
     await update.message.reply_text(
         main_menu_text(nombre), reply_markup=main_menu_keyboard()
+    )
+    await update.message.reply_text(
+        "👇 Estos botones siempre están abajo, tócalos cuando quieras.",
+        reply_markup=reply_keyboard(user.id),
     )
 
 
@@ -309,22 +560,8 @@ async def cmd_ayuda(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_allowed(update.effective_user.id):
         await update.message.reply_text(NOT_REGISTERED_TEXT)
         return
-    await update.message.reply_text(
-        "Comandos:\n"
-        "• /capacitacion — inducción en 12 pasos (protocolo Human Element)\n"
-        "• /vacantes — prestaciones, horarios y nómina por empresa (PCN, "
-        "NIDEC, CEDIS, PIASA)\n"
-        "• /ficha — manda la ficha de un candidato a Santiago\n"
-        "• /avance — tu capacitación, tus fichas y cuánto llevas ganado\n"
-        "• /registrarme — registra tus datos para nómina (nombre, cuenta o "
-        "CLABE, ciudad)\n"
-        "• /miid — ver tu ID de Telegram\n"
-        "• /cancelar — cancela lo que estés haciendo\n\n"
-        "También puedes escribirme tu duda directamente y te contesto. "
-        "Las rutas de las 4 empresas te las contesto aquí mismo: "
-        "pregúntame si hay ruta en una colonia o municipio y para qué "
-        "empresa. Los puntos de CEDIS te los sugiero en la ficha.",
-    )
+    await update.message.reply_text(AYUDA_TEXT)
+    await send_menu_footer(update.message, update.effective_user.id)
 
 
 async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -340,11 +577,10 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
                 [[InlineKeyboardButton("⬅️ Menú principal", callback_data="menu:main")]]
             ),
         )
+        await send_menu_footer(query.message, update.effective_user.id)
     elif action == "ayuda":
-        await update.effective_message.reply_text(
-            "Comandos: /capacitacion, /vacantes, /ficha, /avance, "
-            "/registrarme, /miid, /cancelar. O escríbeme tu duda directamente."
-        )
+        await update.effective_message.reply_text(AYUDA_TEXT)
+        await send_menu_footer(update.effective_message, update.effective_user.id)
     elif action == "vac":
         await query.edit_message_text(
             VACANTES_INTRO, reply_markup=companies_keyboard()
@@ -542,6 +778,10 @@ async def reg_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYP
         "✅ Listo, ya quedaste registrado. Santiago ya tiene tus datos para "
         "nómina."
     )
+    if query.message is not None:
+        await send_menu_footer(
+            query.message, user.id, "Empieza por la capacitación 🎓"
+        )
     if config.SANTIAGO_TELEGRAM_ID:
         try:
             await context.bot.send_message(
@@ -631,6 +871,8 @@ async def train_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             "seguimiento hasta tu pago. Si te queda alguna duda, pregúntame "
             "aquí mismo."
         )
+        if query.message is not None:
+            await send_menu_footer(query.message, user.id)
         return
     step = int(parts[2])
     set_training_step(user.id, step)
@@ -1088,6 +1330,8 @@ async def ficha_confirm_callback(update: Update, context: ContextTypes.DEFAULT_T
         clear_draft(update.effective_user.id)
         context.user_data.pop("ficha", None)
         await query.edit_message_text("Cancelado, no guardé nada.")
+        if query.message is not None:
+            await send_menu_footer(query.message, update.effective_user.id)
         return ConversationHandler.END
     ficha = format_ficha(context.user_data.get("ficha", {}))
     fichas = load_fichas()
@@ -1123,6 +1367,8 @@ async def ficha_confirm_callback(update: Update, context: ContextTypes.DEFAULT_T
             "No pude mandársela a Santiago por Telegram. Guárdala y "
             f"mándasela por WhatsApp:\n\n{ficha}"
         )
+    if query.message is not None:
+        await send_menu_footer(query.message, update.effective_user.id)
     return ConversationHandler.END
 
 
@@ -1209,17 +1455,25 @@ async def group_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 # /cancelar
 # ---------------------------------------------------------------------------
 async def cmd_cancelar(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    # El /cancelar de arriba (CommandHandler) se come la actualización
+    # antes de que llegue al fallback de la conversación: sin esto, el
+    # estado de la ficha seguiría vivo y el siguiente mensaje se lo
+    # comería como dato.
+    _cancel_active_conversations(update)
     clear_draft(update.effective_user.id)
     context.user_data.pop("reg", None)
     context.user_data.pop("ficha", None)
     context.user_data.pop("ficha_manual_punto", None)
     context.user_data.pop("ficha_sugerencia", None)
     await update.message.reply_text("Cancelado, no guardé nada.")
+    if update.effective_chat.type == "private":
+        await send_menu_footer(update.message, update.effective_user.id)
     return ConversationHandler.END
 
 
 def build_handlers():
     """Todos los handlers, en orden de prioridad."""
+    global _FICHA_CONV, _REG_CONV
     reg_conv = ConversationHandler(
         entry_points=[
             CommandHandler("registrarme", reg_start, filters=filters.ChatType.PRIVATE),
@@ -1263,6 +1517,13 @@ def build_handlers():
         allow_reentry=True,
     )
 
+    # Referencias para el cambio de flujo (botones y palabras clave):
+    # terminar la conversación activa y registrar el estado nuevo.
+    _FICHA_CONV = ficha_conv
+    _REG_CONV = reg_conv
+    _CONVERSATIONS.clear()
+    _CONVERSATIONS.extend([reg_conv, ficha_conv])
+
     return [
         CommandHandler("start", cmd_start),
         CommandHandler("miid", cmd_miid),
@@ -1273,6 +1534,12 @@ def build_handlers():
         CommandHandler("vacantes", cmd_vacantes),
         CommandHandler("avance", cmd_avance),
         CommandHandler("cancelar", cmd_cancelar),
+        # Botones del teclado persistente: ganan siempre, incluso a mitad
+        # de una ficha o un registro (van antes de los ConversationHandler).
+        MessageHandler(
+            filters.TEXT & filters.ChatType.PRIVATE & filters.Regex(_MENU_BUTTONS_RE),
+            menu_button_handler,
+        ),
         CallbackQueryHandler(menu_callback, pattern=r"^menu:(cap|ayuda|vac|main|avance)$"),
         CallbackQueryHandler(
             vacantes_callback,
@@ -1281,9 +1548,11 @@ def build_handlers():
         CallbackQueryHandler(train_callback, pattern=r"^train:(next:\d+|done)$"),
         reg_conv,
         ficha_conv,
-        # Texto libre en privado = preguntas a la IA.
+        # Texto libre en privado: intenciones por palabras, o preguntas a la IA.
+        # Va después de las conversaciones: un texto a mitad de ficha o
+        # registro se lo come la conversación como dato, nunca el router.
         MessageHandler(
-            filters.TEXT & filters.ChatType.PRIVATE & ~filters.COMMAND, qa_text
+            filters.TEXT & filters.ChatType.PRIVATE & ~filters.COMMAND, keyword_router
         ),
         # En grupos: solo menciones/respuestas al bot.
         MessageHandler(
