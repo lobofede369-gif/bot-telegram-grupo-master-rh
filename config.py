@@ -32,6 +32,17 @@ DATA_DIR: str = os.path.join(BASE_DIR, "data")
 REGISTERED_FILE: str = os.path.join(DATA_DIR, "registered.json")
 RECRUITERS_FILE: str = os.path.join(DATA_DIR, "recruiters.json")
 FICHAS_FILE: str = os.path.join(DATA_DIR, "fichas.json")
+DRAFTS_FILE: str = os.path.join(DATA_DIR, "drafts.json")
+
+
+def supabase_config() -> tuple[str, str]:
+    """URL y clave de Supabase, leídas en cada llamada (los tests
+    cambian las variables de entorno). Vacías si no están puestas:
+    el bot usa JSON local."""
+    return (
+        os.environ.get("SUPABASE_URL", "").strip(),
+        os.environ.get("SUPABASE_SERVICE_KEY", "").strip(),
+    )
 
 
 def check_required() -> list[str]:

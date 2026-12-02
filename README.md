@@ -36,9 +36,39 @@ de 2026.
    candidato. Para PCN, NIDEC y PIASA el punto es el AutoZone del centro
    de Apodaca (cita 9:00 o 10:00 a. m.). Si la colonia no se reconoce,
    el punto se confirma con Santiago y se escribe a mano.
+6. **Recuerda a cada reclutador** (memoria, ver sección abajo):
+   - Si se queda a medias en una ficha, al volver retoma donde iba sin
+     volver a pedir los datos ya dados.
+   - Recuerda en qué paso de la capacitación va cada uno y retoma ahí.
+   - Guarda todas sus fichas: con **/avance** (o "¿cuánto llevo ganado?")
+     ve su capacitación, sus fichas y cuánto lleva estimado por ellas
+     (solo cifras del reclutador; es estimado porque solo cuentan los
+     candidatos válidos, los que se queden sus 2 días).
 
 En los grupos solo responde a comandos y a menciones directas. No publica
 en grupos ni busca candidatos.
+
+## Memoria persistente (Supabase, gratis)
+
+Sin esto, los datos viven en `data/*.json` en el disco de Render: en el
+plan gratis el disco es efímero y **se reinicia con cada redespliegue**
+(se pierden registros, avance y fichas). Con Supabase, la memoria
+sobrevive a los redeploys. Sin las variables, el bot sigue con JSON
+local; con ellas, usa Supabase y el JSON queda solo como respaldo si
+Supabase falla.
+
+1. Crea un proyecto gratis en https://supabase.com (Free tier).
+2. En el panel del proyecto: **SQL Editor → New query** → pega el
+   archivo `supabase_schema.sql` completo → **Run**. Crea 4 tablas:
+   `registered`, `recruiters`, `fichas` y `ficha_drafts`.
+3. En Render (servicio → **Environment**) agrega:
+   - `SUPABASE_URL` = `https://<tu-proyecto>.supabase.co`
+   - `SUPABASE_SERVICE_KEY` = la clave `service_role` (Settings → API).
+     Es secreta: nunca en el código ni en el cliente, solo en Render.
+4. Redespliega (o espera el auto-deploy). El bot detecta las variables
+   solo y cambia a Supabase; los datos que ya estaban en JSON local no
+   se migran solos: si hay fichas importantes en `data/*.json`, avisa
+   antes de activar Supabase para migrarlas a mano.
 
 ## Reglas que el bot respeta
 
@@ -76,6 +106,10 @@ en grupos ni busca candidatos.
   dijo "déjalo así": no va banco ni día de pago en la página de PCN).
 - El nombre del bot es configurable (`BOT_DISPLAY_NAME`): Santiago elige
   el nombre final después; el bot no usa el nombre del bot anterior.
+- La memoria solo guarda lo que el reclutador realmente hizo o dijo:
+  avance de capacitación, fichas enviadas y borradores. Nunca inventa
+  datos ni promete un pago: el dinero de /avance es un estimado por
+  candidato válido (2 días).
 
 ## Puesta en marcha (Santiago, desde el teléfono)
 
@@ -135,6 +169,8 @@ propia clave como variable de entorno:
 | `RUN_MODE` | no | `webhook` (Render) o `polling` (pruebas locales) |
 | `PORT` | no | Puerto del webhook (Render lo pone solo) |
 | `FABLEAI_MODEL` | no | Def: `claude-sonnet-5-5` |
+| `SUPABASE_URL` | no | URL del proyecto Supabase (memoria persistente) |
+| `SUPABASE_SERVICE_KEY` | no | Clave `service_role` de Supabase (secreta) |
 | `RENDER_EXTERNAL_URL` | sí en webhook | La pone Render sola |
 
 ## Comandos del bot
@@ -145,6 +181,7 @@ propia clave como variable de entorno:
 | `/capacitacion` | registrado | Inducción en 12 pasos con botones |
 | `/vacantes` | registrado | Una página por empresa (PCN, NIDEC, CEDIS, PIASA) |
 | `/ficha` | registrado | Ficha de candidato en 10 preguntas |
+| `/avance` | registrado | Tu capacitación, tus fichas y cuánto llevas ganado |
 | `/registrarme` | registrado | Registro para nómina (3 datos) |
 | `/miid` | cualquiera | Muestra tu ID de Telegram |
 | `/registrar <id> [nombre]` | solo Santiago | Da acceso a un reclutador |
@@ -167,8 +204,13 @@ routes.py         Rutas verificadas de las 4 empresas (CEDIS, NIDEC, PCN,
                   PIASA) + respuestas de ruta para el Q&A; nunca se
                   listan en páginas ni en la capacitación
 validation.py     Validadores y formato de ficha
-store.py          JSON local (data/*.json)
-data/             registered.json (allowlist), recruiters.json, fichas.json
+memory.py         Memoria: borrador de ficha, avance, fichas y dinero
+                  estimado del reclutador (solo cifras del reclutador)
+store.py          Almacenamiento: JSON local o Supabase (según variables),
+                  con respaldo a JSON local si Supabase falla
+supabase_schema.sql  Tablas de Supabase para la memoria (4 tablas)
+data/             registered.json (allowlist), recruiters.json, fichas.json,
+                  drafts.json (borradores de ficha)
 tests/            test_bot.py (validadores y seguridad de contenido),
                   test_flows.py (flujos completos simulados)
 render.yaml       Servicio web gratis de Render
@@ -188,9 +230,10 @@ TELEGRAM_BOT_TOKEN=x FABLEAI_API_KEY=x SANTIAGO_TELEGRAM_ID=1 \
 
 ## Notas y pendientes
 
-- Los datos en `data/*.json` viven en el disco de Render: en el plan
-  gratis el disco es efímero y se reinicia con cada redespliegue. La
-  sincronización con Google Sheets queda para una versión posterior.
+- Sin Supabase, los datos en `data/*.json` viven en el disco de Render:
+  en el plan gratis el disco es efímero y se reinicia con cada
+  redespliegue. Con Supabase (ver "Memoria persistente" arriba) los
+  datos sobreviven: es lo recomendado.
 - PIASA: su punto y horario de entrevista son los mismos que NIDEC
   (AutoZone, lun-jue 9:00 y 10:00 a. m.), confirmados por Santiago; van
   en la capacitación, en la ficha y en su página de /vacantes.
@@ -208,7 +251,7 @@ TELEGRAM_BOT_TOKEN=x FABLEAI_API_KEY=x SANTIAGO_TELEGRAM_ID=1 \
 ## Verificación final
 
 ```bash
-python -m py_compile bot.py config.py store.py validation.py texts.py ai.py handlers.py points.py routes.py
+python -m py_compile bot.py config.py store.py validation.py texts.py ai.py handlers.py points.py routes.py memory.py
 python tests/test_bot.py
 python tests/test_flows.py
 ```

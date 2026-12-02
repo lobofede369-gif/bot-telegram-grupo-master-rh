@@ -37,6 +37,9 @@ SYSTEM_PROMPT = (
     "AutoZone del centro de Apodaca: no des otra dirección para esas "
     "entrevistas. Para CEDIS, el punto de reclutamiento y la hora de cita "
     "se sugieren en la ficha según la colonia.\n"
+    "- MEMORIA: el bot recuerda el avance de cada reclutador y sus fichas. "
+    "Si te preguntan cuánto llevan ganado o cuántas fichas llevan, diles "
+    "que lo vean con /avance (el bot lo calcula de sus fichas enviadas).\n"
     "- Si te piden las condiciones de una empresa (prestaciones, horarios, nómina), "
     "responde con los datos de la guía o diles que las vean en /vacantes.\n\n"
     "GUÍA OFICIAL (única fuente):\n" + GUIDE_KNOWLEDGE

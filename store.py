@@ -1,15 +1,70 @@
-"""Almacenamiento local en JSON (v1: sin Google Sheets).
+"""Almacenamiento del bot: JSON local o Supabase (memoria persistente).
 
-Archivos en ./data/:
-- registered.json: allowlist {user_id: {nombre, username, registrado_en}}
-- recruiters.json: registros {user_id: {nombre, cuenta, ciudad, ...}}
-- fichas.json: lista de fichas enviadas a Santiago.
-Escritura atómica (tmp + replace). En el plan gratis de Render el disco es
-efímero: si se redespliega se reinician los datos; la sincronización con
-Google Sheets queda para una versión posterior.
+Colecciones (mismo contenido en los dos backends):
+- registered: allowlist {user_id: {nombre, username, registrado_en}}
+- recruiters: registros {user_id: {nombre, cuenta, ciudad, ...,
+  training_step, capacitacion, capacitacion_en}}
+- fichas: lista de fichas enviadas a Santiago.
+- drafts: borradores de ficha por reclutador {user_id: {campo: valor}}.
+
+Backend:
+- Local (por defecto): archivos JSON en ./data/. En el plan gratis de
+  Render el disco es efímero: si se redespliega se reinician los datos.
+- Supabase (si están SUPABASE_URL y SUPABASE_SERVICE_KEY): tablas
+  Postgres vía REST con httpx (ver supabase_schema.sql). Los datos
+  sobreviven a los redeploys.
+- Si Supabase falla (sin red, clave mala, tabla sin crear), se registra
+  el error y esa operación cae al JSON local: el bot nunca se cae por
+  el almacenamiento.
 """
 import json
+import logging
 import os
+
+import httpx
+
+import config
+
+logger = logging.getLogger(__name__)
+
+# Colección -> archivo JSON local (se lee de config en cada llamada para
+# que los tests puedan apuntar a un directorio temporal).
+_LOCAL_FILES = {
+    "registered": lambda: config.REGISTERED_FILE,
+    "recruiters": lambda: config.RECRUITERS_FILE,
+    "fichas": lambda: config.FICHAS_FILE,
+    "drafts": lambda: config.DRAFTS_FILE,
+}
+
+_COLLECTION_DEFAULTS = {
+    "registered": {},
+    "recruiters": {},
+    "fichas": [],
+    "drafts": {},
+}
+
+# Colección -> (tabla Supabase, clave primaria).
+_SUPABASE_TABLES = {
+    "registered": ("registered", "user_id"),
+    "recruiters": ("recruiters", "user_id"),
+    "fichas": ("fichas", None),
+    "drafts": ("ficha_drafts", "telegram_id"),
+}
+
+# Columnas permitidas por tabla (el upsert descarta el resto).
+_SUPABASE_COLUMNS = {
+    "registered": {"user_id", "nombre", "username", "registrado_en"},
+    "recruiters": {
+        "user_id", "nombre", "cuenta", "ciudad", "username",
+        "registrado_en", "training_step", "capacitacion", "capacitacion_en",
+    },
+    "fichas": {
+        "telegram_id", "fecha", "nombre", "edad", "telefono", "colonia",
+        "punto", "hora", "empresa", "puesto", "reclutador", "lider",
+        "enviado_en",
+    },
+    "ficha_drafts": {"telegram_id", "draft"},
+}
 
 
 def load_json(path: str, default):
@@ -28,3 +83,216 @@ def save_json(path: str, data) -> None:
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
     os.replace(tmp, path)
+
+
+class LocalBackend:
+    """JSON local: mismo comportamiento que v1."""
+
+    def load(self, name: str):
+        return load_json(_LOCAL_FILES[name](), _COLLECTION_DEFAULTS[name])
+
+    def save(self, name: str, data) -> None:
+        save_json(_LOCAL_FILES[name](), data)
+
+
+class SupabaseBackend:
+    """Supabase vía REST (PostgREST) con httpx. Sin dependencias nuevas."""
+
+    def __init__(self, url: str, key: str, client: httpx.Client | None = None):
+        self.url = url.rstrip("/")
+        self.key = key
+        # trust_env=False: las variables de proxy del entorno (p. ej. las
+        # del sandbox de pruebas) no deben romper ni desviar al cliente.
+        self._client = client or httpx.Client(timeout=10.0, trust_env=False)
+
+    def _headers(self) -> dict:
+        return {
+            "apikey": self.key,
+            "Authorization": f"Bearer {self.key}",
+            "Content-Type": "application/json",
+        }
+
+    def _rows(self, table: str) -> list[dict]:
+        resp = self._client.get(
+            f"{self.url}/rest/v1/{table}",
+            params={"select": "*", "limit": 1000},
+            headers=self._headers(),
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        return data if isinstance(data, list) else []
+
+    def _upsert(self, table: str, rows: list[dict], on_conflict: str) -> None:
+        if not rows:
+            return
+        resp = self._client.post(
+            f"{self.url}/rest/v1/{table}",
+            params={"on_conflict": on_conflict},
+            headers={
+                **self._headers(),
+                "Prefer": "resolution=merge-duplicates",
+            },
+            json=rows,
+        )
+        resp.raise_for_status()
+
+    def _delete(self, table: str, query: str) -> None:
+        resp = self._client.delete(
+            f"{self.url}/rest/v1/{table}?{query}",
+            headers=self._headers(),
+        )
+        resp.raise_for_status()
+
+    def _clean_row(self, table: str, row: dict) -> dict:
+        allowed = _SUPABASE_COLUMNS[table]
+        return {k: v for k, v in row.items() if k in allowed}
+
+    def load(self, name: str):
+        table, pk = _SUPABASE_TABLES[name]
+        rows = self._rows(table)
+        if name == "fichas":
+            return [
+                {k: v for k, v in row.items() if k != "id"} for row in rows
+            ]
+        if name == "drafts":
+            return {
+                str(row["telegram_id"]): row.get("draft") or {}
+                for row in rows
+                if row.get("telegram_id") is not None
+            }
+        return {
+            str(row[pk]): {k: v for k, v in row.items() if k != pk}
+            for row in rows
+            if row.get(pk) is not None
+        }
+
+    def save(self, name: str, data) -> None:
+        table, pk = _SUPABASE_TABLES[name]
+        if name == "fichas":
+            # Reemplazo completo: borra e inserta (la lista es corta).
+            self._delete(table, "id=gt.0")
+            rows = [
+                self._clean_row(table, {**row})
+                for row in (data or [])
+            ]
+            if rows:
+                resp = self._client.post(
+                    f"{self.url}/rest/v1/{table}",
+                    headers=self._headers(),
+                    json=rows,
+                )
+                resp.raise_for_status()
+            return
+        if name == "drafts":
+            rows = [
+                {"telegram_id": uid, "draft": draft}
+                for uid, draft in (data or {}).items()
+            ]
+            self._upsert(table, rows, "telegram_id")
+            # Borra los borradores que ya no están (ficha enviada o cancelada).
+            if data:
+                keep = ",".join(str(uid) for uid in data.keys())
+                self._delete(table, f"telegram_id=not.in.({keep})")
+            else:
+                self._delete(table, "telegram_id=not.is.null")
+            return
+        rows = [
+            self._clean_row(table, {"user_id": uid, **rec})
+            for uid, rec in (data or {}).items()
+        ]
+        self._upsert(table, rows, pk)
+
+
+_BACKEND = None
+
+
+def reset_backend() -> None:
+    """Olvida el backend en caché (para tests)."""
+    global _BACKEND
+    _BACKEND = None
+
+
+def get_backend():
+    """Supabase si están las dos variables, si no JSON local."""
+    global _BACKEND
+    if _BACKEND is None:
+        url, key = config.supabase_config()
+        if url and key:
+            _BACKEND = SupabaseBackend(url, key)
+            logger.info("Backend de memoria: Supabase.")
+        else:
+            _BACKEND = LocalBackend()
+            logger.info("Backend de memoria: JSON local.")
+    return _BACKEND
+
+
+def _fallback():
+    return LocalBackend()
+
+
+def load_collection(name: str, default=None, backend=None):
+    """Carga una colección del backend activo; si falla, del JSON local."""
+    if default is None:
+        default = _COLLECTION_DEFAULTS[name]
+    try:
+        return (backend or get_backend()).load(name)
+    except Exception:
+        logger.warning(
+            "Fallo al cargar %s del backend activo; uso JSON local.",
+            name,
+            exc_info=True,
+        )
+        try:
+            return _fallback().load(name)
+        except Exception:
+            return default
+
+
+def save_collection(name: str, data, backend=None) -> None:
+    """Guarda una colección en el backend activo; si falla, en JSON local."""
+    try:
+        (backend or get_backend()).save(name, data)
+    except Exception:
+        logger.warning(
+            "Fallo al guardar %s en el backend activo; uso JSON local.",
+            name,
+            exc_info=True,
+        )
+        _fallback().save(name, data)
+
+
+# --- Borradores de ficha (corto plazo) ---
+def load_draft(user_id: int) -> dict:
+    drafts = load_collection("drafts", {})
+    return dict(drafts.get(str(user_id)) or {})
+
+
+def save_draft(user_id: int, draft: dict) -> None:
+    drafts = load_collection("drafts", {})
+    drafts[str(user_id)] = dict(draft or {})
+    save_collection("drafts", drafts)
+
+
+def clear_draft(user_id: int) -> None:
+    drafts = load_collection("drafts", {})
+    if str(user_id) in drafts:
+        del drafts[str(user_id)]
+        save_collection("drafts", drafts)
+
+
+# --- Avance de capacitación (largo plazo) ---
+def get_training_step(user_id: int) -> int:
+    recs = load_collection("recruiters", {})
+    rec = recs.get(str(user_id)) or {}
+    try:
+        return int(rec.get("training_step") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def set_training_step(user_id: int, step: int) -> None:
+    recs = load_collection("recruiters", {})
+    rec = dict(recs.get(str(user_id)) or {})
+    rec["training_step"] = int(step)
+    recs[str(user_id)] = rec
+    save_collection("recruiters", recs)

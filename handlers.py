@@ -24,8 +24,23 @@ from telegram.ext import (
 import ai
 import config
 import routes
+from memory import (
+    draft_summary,
+    es_pregunta_avance,
+    next_missing_field,
+    texto_avance,
+    texto_dinero,
+)
 from points import suggest_cedis_point, texto_sugerencia
-from store import load_json, save_json
+from store import (
+    clear_draft,
+    get_training_step,
+    load_collection,
+    load_draft,
+    save_collection,
+    save_draft,
+    set_training_step,
+)
 from texts import (
     BOT_DISPLAY_NAME,
     COMPANY_PAGES,
@@ -72,7 +87,23 @@ def is_santiago(user_id: int) -> bool:
 
 
 def load_registered() -> dict:
-    return load_json(config.REGISTERED_FILE, {})
+    return load_collection("registered", {})
+
+
+def load_recruiters() -> dict:
+    return load_collection("recruiters", {})
+
+
+def save_recruiters(recs: dict) -> None:
+    save_collection("recruiters", recs)
+
+
+def load_fichas() -> list:
+    return load_collection("fichas", [])
+
+
+def save_fichas(fichas: list) -> None:
+    save_collection("fichas", fichas)
 
 
 def is_allowed(user_id: int) -> bool:
@@ -82,7 +113,7 @@ def is_allowed(user_id: int) -> bool:
 
 
 def recruiter_name(user_id: int) -> str:
-    recs = load_json(config.RECRUITERS_FILE, {})
+    recs = load_recruiters()
     rec = recs.get(str(user_id))
     if rec:
         return rec.get("nombre", "")
@@ -99,6 +130,7 @@ def main_menu_keyboard() -> InlineKeyboardMarkup:
             [InlineKeyboardButton("📚 Capacitación", callback_data="menu:cap")],
             [InlineKeyboardButton("🏭 Ver vacantes", callback_data="menu:vac")],
             [InlineKeyboardButton("📋 Mandar ficha de candidato", callback_data="menu:ficha")],
+            [InlineKeyboardButton("📊 Mi avance", callback_data="menu:avance")],
             [InlineKeyboardButton("📝 Registrarme", callback_data="menu:reg")],
             [InlineKeyboardButton("❓ Ayuda", callback_data="menu:ayuda")],
         ]
@@ -140,8 +172,33 @@ def santiago_menu_text() -> str:
         "• /registrar <id de Telegram> [nombre] — da acceso a un reclutador\n"
         "• /miid — ver tu propio ID\n\n"
         "Los reclutadores usan: /capacitacion, /vacantes, /ficha, "
-        "/registrarme, /ayuda."
+        "/avance, /registrarme, /ayuda."
     )
+
+
+def avance_text_for(user_id: int) -> str:
+    """Texto de /avance: capacitación + fichas + dinero estimado."""
+    recs = load_recruiters()
+    rec = recs.get(str(user_id)) or {}
+    done = rec.get("capacitacion") == "completa"
+    step = get_training_step(user_id)
+    if done:
+        step = 12
+    fichas = [f for f in load_fichas() if str(f.get("telegram_id")) == str(user_id)]
+    nombre = recruiter_name(user_id) or "reclutador"
+    return texto_avance(nombre, step, done, fichas)
+
+
+async def cmd_avance(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if update.effective_chat.type != "private":
+        await update.message.reply_text(
+            "Tu avance se ve en privado, escríbeme directo."
+        )
+        return
+    if not is_allowed(update.effective_user.id):
+        await update.message.reply_text(NOT_REGISTERED_TEXT)
+        return
+    await update.message.reply_text(avance_text_for(update.effective_user.id))
 
 
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -188,6 +245,7 @@ async def cmd_ayuda(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "• /vacantes — prestaciones, horarios y nómina por empresa (PCN, "
         "NIDEC, CEDIS, PIASA)\n"
         "• /ficha — manda la ficha de un candidato a Santiago\n"
+        "• /avance — tu capacitación, tus fichas y cuánto llevas ganado\n"
         "• /registrarme — registra tus datos para nómina (nombre, cuenta o "
         "CLABE, ciudad)\n"
         "• /miid — ver tu ID de Telegram\n"
@@ -205,10 +263,17 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     action = query.data.split(":", 1)[1]
     if action == "cap":
         await start_training(update, context, query)
+    elif action == "avance":
+        await query.edit_message_text(
+            avance_text_for(update.effective_user.id),
+            reply_markup=InlineKeyboardMarkup(
+                [[InlineKeyboardButton("⬅️ Menú principal", callback_data="menu:main")]]
+            ),
+        )
     elif action == "ayuda":
         await update.effective_message.reply_text(
-            "Comandos: /capacitacion, /vacantes, /ficha, /registrarme, /miid, "
-            "/cancelar. O escríbeme tu duda directamente."
+            "Comandos: /capacitacion, /vacantes, /ficha, /avance, "
+            "/registrarme, /miid, /cancelar. O escríbeme tu duda directamente."
         )
     elif action == "vac":
         await query.edit_message_text(
@@ -283,7 +348,7 @@ async def cmd_registrar(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         "username": "",
         "registrado_en": datetime.date.today().isoformat(),
     }
-    save_json(config.REGISTERED_FILE, reg)
+    save_collection("registered", reg)
     await update.message.reply_text(
         f"Listo: {target_id} ya puede usar el bot"
         + (f" ({nombre})" if nombre else "")
@@ -391,17 +456,17 @@ async def reg_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYP
         return ConversationHandler.END
     # confirm
     reg = context.user_data.get("reg", {})
-    recs = load_json(config.RECRUITERS_FILE, {})
+    recs = load_recruiters()
     recs[str(user.id)] = {
         **reg,
         "username": user.username or "",
         "registrado_en": datetime.date.today().isoformat(),
     }
-    save_json(config.RECRUITERS_FILE, recs)
+    save_recruiters(recs)
     registered = load_registered()
     if str(user.id) in registered:
         registered[str(user.id)]["nombre"] = reg.get("nombre", "")
-        save_json(config.REGISTERED_FILE, registered)
+        save_collection("registered", registered)
     context.user_data.pop("reg", None)
     await query.edit_message_text(
         "✅ Listo, ya quedaste registrado. Santiago ya tiene tus datos para "
@@ -444,7 +509,24 @@ def training_text(step: int) -> str:
 
 async def start_training(update, context, query=None) -> None:
     target = query.message if query else update.message
-    await target.reply_text(training_text(0), reply_markup=training_keyboard(0))
+    user = update.effective_user
+    recs = load_recruiters()
+    rec = recs.get(str(user.id)) or {}
+    done = rec.get("capacitacion") == "completa"
+    step = get_training_step(user.id)
+    if done:
+        await target.reply_text(
+            "Ya terminaste la capacitación. Te la repaso desde el inicio, "
+            "por si quieres repasar algún paso."
+        )
+        step = 0
+    elif step > 0:
+        await target.reply_text(
+            f"Vas en el paso {step + 1} de 12, seguimos ahí."
+        )
+    else:
+        step = 0
+    await target.reply_text(training_text(step), reply_markup=training_keyboard(step))
 
 
 async def cmd_capacitacion(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -465,12 +547,13 @@ async def train_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     parts = query.data.split(":")
     user = update.effective_user
     if parts[1] == "done":
-        recs = load_json(config.RECRUITERS_FILE, {})
+        recs = load_recruiters()
         rec = recs.get(str(user.id), {})
         rec["capacitacion"] = "completa"
         rec["capacitacion_en"] = datetime.date.today().isoformat()
+        rec["training_step"] = 12
         recs[str(user.id)] = rec
-        save_json(config.RECRUITERS_FILE, recs)
+        save_recruiters(recs)
         await query.edit_message_text(
             "¡Listo! Terminaste la capacitación 🎉\n\n"
             "Recuerda el protocolo: publica, únete a grupos, informa, valida, "
@@ -480,6 +563,7 @@ async def train_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         )
         return
     step = int(parts[2])
+    set_training_step(user.id, step)
     await query.edit_message_text(
         training_text(step), reply_markup=training_keyboard(step)
     )
@@ -488,6 +572,192 @@ async def train_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 # ---------------------------------------------------------------------------
 # Ficha de candidato (/ficha) — la llena el RECLUTADOR, no el candidato.
 # ---------------------------------------------------------------------------
+def _save_ficha_draft(update, context) -> None:
+    """Guarda el borrador de la ficha (corto plazo) tras cada dato."""
+    ficha = context.user_data.get("ficha")
+    if ficha:
+        save_draft(update.effective_user.id, ficha)
+
+
+def _empresa_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("PCN", callback_data="ficha:empresa:PCN"),
+                InlineKeyboardButton("NIDEC", callback_data="ficha:empresa:NIDEC"),
+            ],
+            [
+                InlineKeyboardButton("CEDIS Salinas", callback_data="ficha:empresa:CEDIS"),
+                InlineKeyboardButton("PIASA", callback_data="ficha:empresa:PIASA"),
+            ],
+        ]
+    )
+
+
+def _puesto_keyboard(empresa: str) -> InlineKeyboardMarkup:
+    puestos: list[str] = []
+    for _clave, (nombre, ps) in FICHA_EMPRESAS.items():
+        if nombre == empresa:
+            puestos = ps
+            break
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton(p, callback_data=f"ficha:puesto:{p}")]
+            for p in puestos
+        ]
+    )
+
+
+async def _pedir_punto_y_hora(msg, context) -> int:
+    """Tras la fecha: CEDIS sugiere punto+hora según la colonia; el
+    resto pide la hora (9:00/10:00)."""
+    ficha = context.user_data["ficha"]
+    if ficha["empresa"] == "CEDIS Salinas":
+        sug = suggest_cedis_point(ficha["colonia"])
+        if sug:
+            ficha["punto"] = sug["punto"]
+            ficha["hora"] = sug["cita"] + " a. m."
+            context.user_data["ficha_sugerencia"] = sug
+            keyboard = InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("✅ Confirmar este punto", callback_data="ficha:punto:confirm")],
+                    [InlineKeyboardButton("✏️ Escribir otro punto", callback_data="ficha:punto:otro")],
+                ]
+            )
+            await msg.reply_text(
+                "8 y 9 de 10 · Punto y hora de la cita (te sugiero el más "
+                "cercano según su colonia):\n\n"
+                + texto_sugerencia(sug)
+                + "\n\n¿Confirmo este punto?",
+                reply_markup=keyboard,
+            )
+            return FICHA_PUNTO
+        context.user_data["ficha_manual_punto"] = True
+        await msg.reply_text(
+            "8 y 9 de 10 · No reconozco esa colonia, así que el punto de "
+            "reclutamiento se confirma con Santiago. Escríbeme el punto:"
+        )
+        return FICHA_PUNTO
+    keyboard = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("9:00 a. m.", callback_data="ficha:hora:9:00"),
+                InlineKeyboardButton("10:00 a. m.", callback_data="ficha:hora:10:00"),
+            ]
+        ]
+    )
+    await msg.reply_text(
+        "8 de 10 · ¿A qué hora es la cita?", reply_markup=keyboard
+    )
+    return FICHA_HORA
+
+
+async def _pedir_hora(msg) -> int:
+    keyboard = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("9:00 a. m.", callback_data="ficha:hora:9:00"),
+                InlineKeyboardButton("10:00 a. m.", callback_data="ficha:hora:10:00"),
+            ]
+        ]
+    )
+    await msg.reply_text(
+        "8 de 10 · ¿A qué hora es la cita?", reply_markup=keyboard
+    )
+    return FICHA_HORA
+
+
+async def _pedir_punto(msg, context) -> int:
+    """Punto de encuentro cuando ya hay hora (PCN/NIDEC/PIASA)."""
+    keyboard = InlineKeyboardMarkup(
+        [[InlineKeyboardButton("AutoZone del centro de Apodaca", callback_data="ficha:punto:autozone")]]
+    )
+    await msg.reply_text(
+        "9 de 10 · ¿Punto de encuentro?\n"
+        "Recuerda: el punto oficial es el AutoZone del centro de Apodaca, "
+        "el candidato NO va directo a la planta.",
+        reply_markup=keyboard,
+    )
+    return FICHA_PUNTO
+
+
+def _confirm_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("✅ Enviar a Santiago", callback_data="ficha:confirm")],
+            [InlineKeyboardButton("✏️ Empezar de nuevo", callback_data="ficha:restart")],
+            [InlineKeyboardButton("❌ Cancelar", callback_data="ficha:cancel")],
+        ]
+    )
+
+
+async def _resume_ficha(msg, update, context) -> int:
+    """Retoma el borrador de ficha donde iba, sin volver a pedir los
+    datos ya dados. Devuelve el estado en el que queda la conversación."""
+    ficha = context.user_data["ficha"]
+    resumen = draft_summary(ficha)
+    if resumen:
+        await msg.reply_text(f"Seguimos donde ibas. Ya tengo: {resumen}.")
+    missing = next_missing_field(ficha)
+    if missing is None:
+        await msg.reply_text(
+            f"Ya tienes la ficha completa, revísala:\n\n"
+            f"{format_ficha(ficha)}\n\n¿La mando a Santiago?",
+            reply_markup=_confirm_keyboard(),
+        )
+        return FICHA_CONFIRMAR
+    if missing == "nombre":
+        await msg.reply_text("1 de 10 · Nombre completo del candidato:")
+        return FICHA_NOMBRE
+    if missing == "edad":
+        await msg.reply_text("2 de 10 · Edad del candidato:")
+        return FICHA_EDAD
+    if missing == "telefono":
+        await msg.reply_text("3 de 10 · Teléfono / WhatsApp del candidato:")
+        return FICHA_TELEFONO
+    if missing == "colonia":
+        await msg.reply_text("4 de 10 · Colonia donde vive el candidato:")
+        return FICHA_COLONIA
+    if missing == "empresa":
+        await msg.reply_text(
+            "5 de 10 · ¿Para qué empresa es la entrevista?",
+            reply_markup=_empresa_keyboard(),
+        )
+        return FICHA_EMPRESA
+    if missing == "puesto":
+        await msg.reply_text(
+            f"Empresa: {ficha.get('empresa')}\n\n6 de 10 · ¿Qué puesto?",
+            reply_markup=_puesto_keyboard(ficha.get("empresa") or ""),
+        )
+        return FICHA_PUESTO
+    if missing == "fecha":
+        await msg.reply_text(
+            "7 de 10 · ¿Qué fecha es la entrevista? (DD/MM, por ejemplo 05/12)"
+        )
+        return FICHA_FECHA
+    if missing == "punto_hora":
+        if ficha.get("empresa") == "CEDIS Salinas":
+            if not ficha.get("punto") and not ficha.get("hora"):
+                return await _pedir_punto_y_hora(msg, context)
+            if not ficha.get("punto"):
+                context.user_data["ficha_manual_punto"] = True
+                await msg.reply_text("Escríbeme el punto de reclutamiento:")
+                return FICHA_PUNTO
+            await msg.reply_text(
+                "9 de 10 · ¿A qué hora es la cita? Escríbela como HH:MM, por "
+                "ejemplo 9:30."
+            )
+            return FICHA_HORA_MANUAL
+        if not ficha.get("hora"):
+            return await _pedir_hora(msg)
+        return await _pedir_punto(msg, context)
+    await msg.reply_text(
+        "10 de 10 · ¿Quién es el líder de este candidato?\n"
+        "Escribe el nombre o escribe «no» si no hay líder."
+    )
+    return FICHA_LIDER
+
+
 async def ficha_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     if update.effective_chat.type != "private":
         return ConversationHandler.END
@@ -501,11 +771,19 @@ async def ficha_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
             "primero (nombre, cuenta o CLABE y ciudad)."
         )
         return ConversationHandler.END
+    draft = load_draft(update.effective_user.id)
+    context.user_data.pop("ficha_manual_punto", None)
+    context.user_data.pop("ficha_sugerencia", None)
+    if draft:
+        # Retoma el borrador: nunca se vuelve a pedir un dato ya dado.
+        context.user_data["ficha"] = {
+            **draft,
+            "reclutador": recruiter_name(update.effective_user.id),
+        }
+        return await _resume_ficha(msg, update, context)
     context.user_data["ficha"] = {
         "reclutador": recruiter_name(update.effective_user.id)
     }
-    context.user_data.pop("ficha_manual_punto", None)
-    context.user_data.pop("ficha_sugerencia", None)
     await msg.reply_text(
         "Vamos a armar la ficha de tu candidato. Te pido los datos uno por uno.\n\n"
         "1 de 10 · Nombre completo del candidato:"
@@ -522,6 +800,7 @@ async def ficha_nombre(update: Update, context: ContextTypes.DEFAULT_TYPE) -> in
         )
         return FICHA_NOMBRE
     context.user_data["ficha"]["nombre"] = text
+    _save_ficha_draft(update, context)
     await update.message.reply_text("2 de 10 · Edad del candidato:")
     return FICHA_EDAD
 
@@ -534,6 +813,7 @@ async def ficha_edad(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         )
         return FICHA_EDAD
     context.user_data["ficha"]["edad"] = "".join(c for c in text if c.isdigit())
+    _save_ficha_draft(update, context)
     await update.message.reply_text("3 de 10 · Teléfono / WhatsApp del candidato:")
     return FICHA_TELEFONO
 
@@ -547,6 +827,7 @@ async def ficha_telefono(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         )
         return FICHA_TELEFONO
     context.user_data["ficha"]["telefono"] = text
+    _save_ficha_draft(update, context)
     await update.message.reply_text("4 de 10 · Colonia donde vive el candidato:")
     return FICHA_COLONIA
 
@@ -557,20 +838,10 @@ async def ficha_colonia(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
         await update.message.reply_text("No te entendí. ¿En qué colonia vive?")
         return FICHA_COLONIA
     context.user_data["ficha"]["colonia"] = text
-    keyboard = InlineKeyboardMarkup(
-        [
-            [
-                InlineKeyboardButton("PCN", callback_data="ficha:empresa:PCN"),
-                InlineKeyboardButton("NIDEC", callback_data="ficha:empresa:NIDEC"),
-            ],
-            [
-                InlineKeyboardButton("CEDIS Salinas", callback_data="ficha:empresa:CEDIS"),
-                InlineKeyboardButton("PIASA", callback_data="ficha:empresa:PIASA"),
-            ],
-        ]
-    )
+    _save_ficha_draft(update, context)
     await update.message.reply_text(
-        "5 de 10 · ¿Para qué empresa es la entrevista?", reply_markup=keyboard
+        "5 de 10 · ¿Para qué empresa es la entrevista?",
+        reply_markup=_empresa_keyboard(),
     )
     return FICHA_EMPRESA
 
@@ -590,13 +861,10 @@ async def ficha_empresa_callback(update: Update, context: ContextTypes.DEFAULT_T
     clave = query.data.split(":")[2]
     nombre, puestos = FICHA_EMPRESAS[clave]
     context.user_data["ficha"]["empresa"] = nombre
-    buttons = [
-        [InlineKeyboardButton(p, callback_data=f"ficha:puesto:{p}")]
-        for p in puestos
-    ]
+    _save_ficha_draft(update, context)
     await query.edit_message_text(
         f"Empresa: {nombre}\n\n6 de 10 · ¿Qué puesto?",
-        reply_markup=InlineKeyboardMarkup(buttons),
+        reply_markup=_puesto_keyboard(nombre),
     )
     return FICHA_PUESTO
 
@@ -606,6 +874,7 @@ async def ficha_puesto_callback(update: Update, context: ContextTypes.DEFAULT_TY
     await query.answer()
     puesto = query.data.split(":")[2]
     context.user_data["ficha"]["puesto"] = puesto
+    _save_ficha_draft(update, context)
     await query.edit_message_text(
         f"Puesto: {puesto}\n\n7 de 10 · ¿Qué fecha es la entrevista? (DD/MM, por ejemplo 05/12)"
     )
@@ -620,46 +889,8 @@ async def ficha_fecha(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
         )
         return FICHA_FECHA
     context.user_data["ficha"]["fecha"] = text
-    if context.user_data["ficha"]["empresa"] == "CEDIS Salinas":
-        # CEDIS: la hora viene del punto. Se sugiere el punto más cercano
-        # según la colonia; si no se reconoce, se confirma con Santiago.
-        sug = suggest_cedis_point(context.user_data["ficha"]["colonia"])
-        if sug:
-            context.user_data["ficha"]["punto"] = sug["punto"]
-            context.user_data["ficha"]["hora"] = sug["cita"] + " a. m."
-            context.user_data["ficha_sugerencia"] = sug
-            keyboard = InlineKeyboardMarkup(
-                [
-                    [InlineKeyboardButton("✅ Confirmar este punto", callback_data="ficha:punto:confirm")],
-                    [InlineKeyboardButton("✏️ Escribir otro punto", callback_data="ficha:punto:otro")],
-                ]
-            )
-            await update.message.reply_text(
-                "8 y 9 de 10 · Punto y hora de la cita (te sugiero el más "
-                "cercano según su colonia):\n\n"
-                + texto_sugerencia(sug)
-                + "\n\n¿Confirmo este punto?",
-                reply_markup=keyboard,
-            )
-            return FICHA_PUNTO
-        context.user_data["ficha_manual_punto"] = True
-        await update.message.reply_text(
-            "8 y 9 de 10 · No reconozco esa colonia, así que el punto de "
-            "reclutamiento se confirma con Santiago. Escríbeme el punto:"
-        )
-        return FICHA_PUNTO
-    keyboard = InlineKeyboardMarkup(
-        [
-            [
-                InlineKeyboardButton("9:00 a. m.", callback_data="ficha:hora:9:00"),
-                InlineKeyboardButton("10:00 a. m.", callback_data="ficha:hora:10:00"),
-            ]
-        ]
-    )
-    await update.message.reply_text(
-        "8 de 10 · ¿A qué hora es la cita?", reply_markup=keyboard
-    )
-    return FICHA_HORA
+    _save_ficha_draft(update, context)
+    return await _pedir_punto_y_hora(update.message, context)
 
 
 async def ficha_hora_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -668,6 +899,7 @@ async def ficha_hora_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     # maxsplit=2: la hora misma lleva ":" ("ficha:hora:10:00" -> "10:00").
     hora = query.data.split(":", 2)[2]
     context.user_data["ficha"]["hora"] = hora + " a. m."
+    _save_ficha_draft(update, context)
     keyboard = InlineKeyboardMarkup(
         [[InlineKeyboardButton("AutoZone del centro de Apodaca", callback_data="ficha:punto:autozone")]]
     )
@@ -692,8 +924,10 @@ async def ficha_punto_callback(update: Update, context: ContextTypes.DEFAULT_TYP
         pass
     elif action == "otro":
         context.user_data["ficha_manual_punto"] = True
+        _save_ficha_draft(update, context)
         await query.edit_message_text("Escríbeme el punto de reclutamiento:")
         return FICHA_PUNTO
+    _save_ficha_draft(update, context)
     await query.edit_message_text(
         "10 de 10 · ¿Quién es el líder de este candidato?\n"
         "Escribe el nombre o escribe «no» si no hay líder."
@@ -716,6 +950,7 @@ async def ficha_punto_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             )
         return FICHA_PUNTO
     ficha["punto"] = text
+    _save_ficha_draft(update, context)
     if (
         ficha.get("empresa") == "CEDIS Salinas"
         and context.user_data.get("ficha_manual_punto")
@@ -744,6 +979,7 @@ async def ficha_hora_manual(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         )
         return FICHA_HORA_MANUAL
     context.user_data["ficha"]["hora"] = hora
+    _save_ficha_draft(update, context)
     await update.message.reply_text(
         "10 de 10 · ¿Quién es el líder de este candidato?\n"
         "Escribe el nombre o escribe «no» si no hay líder."
@@ -754,17 +990,11 @@ async def ficha_hora_manual(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 async def ficha_lider(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     text = (update.message.text or "").strip()
     context.user_data["ficha"]["lider"] = "" if text.lower() == "no" else text
+    _save_ficha_draft(update, context)
     ficha = format_ficha(context.user_data["ficha"])
-    keyboard = InlineKeyboardMarkup(
-        [
-            [InlineKeyboardButton("✅ Enviar a Santiago", callback_data="ficha:confirm")],
-            [InlineKeyboardButton("✏️ Empezar de nuevo", callback_data="ficha:restart")],
-            [InlineKeyboardButton("❌ Cancelar", callback_data="ficha:cancel")],
-        ]
-    )
     await update.message.reply_text(
         f"Revisa la ficha:\n\n{ficha}\n\n¿La mando a Santiago?",
-        reply_markup=keyboard,
+        reply_markup=_confirm_keyboard(),
     )
     return FICHA_CONFIRMAR
 
@@ -774,6 +1004,7 @@ async def ficha_confirm_callback(update: Update, context: ContextTypes.DEFAULT_T
     await query.answer()
     action = query.data.split(":")[1]
     if action == "restart":
+        clear_draft(update.effective_user.id)
         context.user_data["ficha"] = {
             "reclutador": recruiter_name(update.effective_user.id)
         }
@@ -784,11 +1015,12 @@ async def ficha_confirm_callback(update: Update, context: ContextTypes.DEFAULT_T
         )
         return FICHA_NOMBRE
     if action == "cancel":
+        clear_draft(update.effective_user.id)
         context.user_data.pop("ficha", None)
         await query.edit_message_text("Cancelado, no guardé nada.")
         return ConversationHandler.END
     ficha = format_ficha(context.user_data.get("ficha", {}))
-    fichas = load_json(config.FICHAS_FILE, [])
+    fichas = load_fichas()
     fichas.append(
         {
             **context.user_data.get("ficha", {}),
@@ -796,7 +1028,8 @@ async def ficha_confirm_callback(update: Update, context: ContextTypes.DEFAULT_T
             "telegram_id": update.effective_user.id,
         }
     )
-    save_json(config.FICHAS_FILE, fichas)
+    save_fichas(fichas)
+    clear_draft(update.effective_user.id)
     context.user_data.pop("ficha", None)
     context.user_data.pop("ficha_manual_punto", None)
     context.user_data.pop("ficha_sugerencia", None)
@@ -811,7 +1044,10 @@ async def ficha_confirm_callback(update: Update, context: ContextTypes.DEFAULT_T
         except Exception:
             sent = False
     if sent:
-        await query.edit_message_text(f"✅ Ya se la mandé a Santiago:\n\n{ficha}")
+        await query.edit_message_text(
+            f"✅ Ya se la mandé a Santiago:\n\n{ficha}\n\n"
+            "La guardé en tu historial, la ves con /avance."
+        )
     else:
         await query.edit_message_text(
             "No pude mandársela a Santiago por Telegram. Guárdala y "
@@ -837,6 +1073,15 @@ async def qa_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     context.user_data["qa_last"] = now
     question = (update.message.text or "").strip()
     if not question:
+        return
+    # Preguntas de avance/dinero: respuesta determinista con sus fichas
+    # guardadas, sin pasar por la IA.
+    if es_pregunta_avance(question):
+        fichas = [
+            f for f in load_fichas()
+            if str(f.get("telegram_id")) == str(user.id)
+        ]
+        await update.message.reply_text(texto_dinero(fichas))
         return
     # Preguntas de rutas: respuesta determinista con los datos
     # verificados del croquis (routes.py), sin pasar por la IA.
@@ -894,6 +1139,7 @@ async def group_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 # /cancelar
 # ---------------------------------------------------------------------------
 async def cmd_cancelar(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    clear_draft(update.effective_user.id)
     context.user_data.pop("reg", None)
     context.user_data.pop("ficha", None)
     context.user_data.pop("ficha_manual_punto", None)
@@ -954,8 +1200,9 @@ def build_handlers():
         CommandHandler("registrar", cmd_registrar, filters=filters.ChatType.PRIVATE),
         CommandHandler("capacitacion", cmd_capacitacion),
         CommandHandler("vacantes", cmd_vacantes),
+        CommandHandler("avance", cmd_avance),
         CommandHandler("cancelar", cmd_cancelar),
-        CallbackQueryHandler(menu_callback, pattern=r"^menu:(cap|ayuda|vac|main)$"),
+        CallbackQueryHandler(menu_callback, pattern=r"^menu:(cap|ayuda|vac|main|avance)$"),
         CallbackQueryHandler(
             vacantes_callback,
             pattern=r"^(company:(PCN|NIDEC|CEDIS|PIASA)|vac:list)$",
