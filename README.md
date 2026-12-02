@@ -7,15 +7,23 @@ de 2026.
 
 ## Lo que hace (nada más)
 
-1. **Capacita** reclutadores nuevos paso a paso: pago y comisiones, PCN,
-   NIDEC, cómo presentarse, prospectar y dar seguimiento.
-2. **Responde dudas** del equipo (vacantes, sueldos, rutas, comisiones) con
-   Claude Sonnet 5.5 vía FableAI, usando solo la Guía de Incorporación
-   oficial. Si un dato no está en la guía, lo dice y no inventa.
-3. **Registra reclutadores nuevos**: nombre, cuenta o CLABE y ciudad, uno
+1. **Capacita** reclutadores nuevos paso a paso con el protocolo de
+   reclutamiento Human Element en 12 pasos: publicar, unirse a grupos,
+   informar, validar, capturar la ficha, confirmar asistencia, recordar
+   por quién va, seguimiento y pago. El bot ENSEÑA los pasos 1-3, nunca
+   los hace: no publica ni se une a grupos.
+2. **Muestra una página por empresa** (/vacantes): PCN, NIDEC, CEDIS
+   Salinas y PIASA, con prestaciones, horarios y cómo se paga la nómina.
+   Sin rutas ni puntos de reclutamiento: esos se confirman con Santiago.
+3. **Responde dudas** del equipo (vacantes, sueldos, comisiones) con
+   Claude Sonnet 5.5 vía FableAI, usando solo la guía oficial y las
+   páginas de vacantes. Si un dato no está en la guía, lo dice y no
+   inventa. Si preguntan por una ruta o un punto, dice que se confirma
+   con Santiago.
+4. **Registra reclutadores nuevos**: nombre, cuenta o CLABE y ciudad, uno
    por uno. Guarda los datos en `data/recruiters.json` y avisa a Santiago
    por Telegram para la nómina.
-4. **Recibe fichas de candidatos del reclutador**: formulario de 10 datos
+5. **Recibe fichas de candidatos del reclutador**: formulario de 10 datos
    (incluye edad) y la ficha completa se la manda a Santiago por Telegram.
 
 En los grupos solo responde a comandos y a menciones directas. No publica
@@ -27,12 +35,22 @@ en grupos ni busca candidatos.
   Los demás reciben: «este bot es solo para el equipo, pídele a Santiago
   que te registre».
 - Enseña **solo** las comisiones del reclutador (PCN $540/$600/$720/$840,
-  NIDEC $900). Nunca las cifras de lo que recibe Santiago.
+  NIDEC $900, CEDIS $500 fijo pagado los domingos, PIASA $500 fijo).
+  Nunca las cifras de lo que recibe Santiago.
+- Las rutas y los puntos de reclutamiento **no están en el bot**: si un
+  reclutador pregunta por una ruta o un punto, el bot dice que se
+  confirman con Santiago. Solo el punto de reunión para entrevistas de
+  PCN y NIDEC (AutoZone del centro de Apodaca) aparece en la
+  capacitación y en la ficha.
 - El requisito de experiencia de NIDEC y su criterio de pago están
   **sin confirmar** en la guía: el bot siempre dice que se confirman con
-  el coordinador, nunca inventa.
-- Entrevistas: lunes a jueves, 9:00 y 10:00 a. m., AutoZone del centro de
-  Apodaca. El candidato nunca va directo a la planta.
+  el coordinador, nunca inventa. Lo mismo para el punto, el horario y los
+  documentos de entrevista de PIASA.
+- Entrevistas PCN y NIDEC: lunes a jueves, 9:00 y 10:00 a. m., AutoZone
+  del centro de Apodaca. El candidato nunca va directo a la planta.
+  CEDIS y PIASA: día, hora y punto se confirman con Santiago.
+- PCN: la nómina del trabajador se confirma con el coordinador (Santiago
+  dijo "déjalo así": no va banco ni día de pago en la página de PCN).
 - El nombre del bot es configurable (`BOT_DISPLAY_NAME`): Santiago elige
   el nombre final después; el bot no usa el nombre del bot anterior.
 
@@ -80,8 +98,8 @@ propia clave como variable de entorno:
 1. Crea el grupo en Telegram con tus reclutadores.
 2. Agrega al bot al grupo (debe ser administrador solo si quieres que
    lea mensajes; no es necesario: responde a comandos y menciones).
-3. En el grupo el bot solo contesta a `/capacitacion`, `/ficha`,
-   `/registrarme`, `/ayuda` y cuando lo mencionan con @.
+3. En el grupo el bot solo contesta a `/capacitacion`, `/vacantes`,
+   `/ficha`, `/registrarme`, `/ayuda` y cuando lo mencionan con @.
 
 ## Variables de entorno
 
@@ -101,7 +119,8 @@ propia clave como variable de entorno:
 | Comando | Quién | Qué hace |
 |---|---|---|
 | `/start` | todos | Menú principal (o aviso de no registrado) |
-| `/capacitacion` | registrado | Inducción en 5 pasos con botones |
+| `/capacitacion` | registrado | Inducción en 12 pasos con botones |
+| `/vacantes` | registrado | Una página por empresa (PCN, NIDEC, CEDIS, PIASA) |
 | `/ficha` | registrado | Ficha de candidato en 10 preguntas |
 | `/registrarme` | registrado | Registro para nómina (3 datos) |
 | `/miid` | cualquiera | Muestra tu ID de Telegram |
@@ -116,7 +135,8 @@ bot.py            Entrada: webhook (Render) o polling (local)
 config.py         Variables de entorno
 handlers.py       Menú, registro, capacitación, fichas, Q&A, admin, grupos
 ai.py             Cliente FableAI (claude-sonnet-5-5)
-texts.py          Capacitación + base de conocimiento (solo cifras del reclutador)
+texts.py          Capacitación (12 pasos) + páginas por empresa + base de
+                  conocimiento (solo cifras del reclutador, sin rutas/puntos)
 validation.py     Validadores y formato de ficha
 store.py          JSON local (data/*.json)
 data/             registered.json (allowlist), recruiters.json, fichas.json
@@ -142,6 +162,10 @@ TELEGRAM_BOT_TOKEN=x FABLEAI_API_KEY=x SANTIAGO_TELEGRAM_ID=1 \
 - Los datos en `data/*.json` viven en el disco de Render: en el plan
   gratis el disco es efímero y se reinicia con cada redespliegue. La
   sincronización con Google Sheets queda para una versión posterior.
+- PIASA: su punto y horario de entrevista son los mismos que NIDEC
+  (AutoZone, lun-jue 9:00 y 10:00 a. m.), confirmados por Santiago, pero
+  por su decisión NO van en los textos del bot. Los documentos para la
+  entrevista de PIASA siguen pendientes de confirmar.
 - El bot no contesta a desconocidos ni a candidatos. Si un reclutador
   cambia de teléfono, su ID de Telegram no cambia: sigue registrado.
 - Si FableAI se queda sin crédito, las preguntas libres fallan con aviso;

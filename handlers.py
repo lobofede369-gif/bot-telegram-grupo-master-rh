@@ -26,6 +26,7 @@ import config
 from store import load_json, save_json
 from texts import (
     BOT_DISPLAY_NAME,
+    COMPANY_PAGES,
     NOT_REGISTERED_TEXT,
     TRAINING_STEPS,
     main_menu_text,
@@ -92,10 +93,50 @@ def main_menu_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
             [InlineKeyboardButton("📚 Capacitación", callback_data="menu:cap")],
+            [InlineKeyboardButton("🏭 Ver vacantes", callback_data="menu:vac")],
             [InlineKeyboardButton("📋 Mandar ficha de candidato", callback_data="menu:ficha")],
             [InlineKeyboardButton("📝 Registrarme", callback_data="menu:reg")],
             [InlineKeyboardButton("❓ Ayuda", callback_data="menu:ayuda")],
         ]
+    )
+
+
+def companies_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("PCN", callback_data="company:PCN"),
+                InlineKeyboardButton("NIDEC", callback_data="company:NIDEC"),
+            ],
+            [
+                InlineKeyboardButton("CEDIS Salinas", callback_data="company:CEDIS"),
+                InlineKeyboardButton("PIASA", callback_data="company:PIASA"),
+            ],
+            [InlineKeyboardButton("⬅️ Menú principal", callback_data="menu:main")],
+        ]
+    )
+
+
+def company_back_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [[InlineKeyboardButton("⬅️ Ver vacantes", callback_data="vac:list")]]
+    )
+
+
+VACANTES_INTRO = (
+    "Vacantes de Grupo Master RH — prestaciones, horarios y nómina por empresa.\n\n"
+    "¿De cuál quieres ver la información?"
+)
+
+
+def santiago_menu_text() -> str:
+    return (
+        f"Hola Santiago, soy {BOT_DISPLAY_NAME}.\n\n"
+        "Comandos de admin:\n"
+        "• /registrar <id de Telegram> [nombre] — da acceso a un reclutador\n"
+        "• /miid — ver tu propio ID\n\n"
+        "Los reclutadores usan: /capacitacion, /vacantes, /ficha, "
+        "/registrarme, /ayuda."
     )
 
 
@@ -109,11 +150,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     if is_santiago(user.id):
         await update.message.reply_text(
-            f"Hola Santiago, soy {BOT_DISPLAY_NAME}.\n\n"
-            "Comandos de admin:\n"
-            "• /registrar <id de Telegram> [nombre] — da acceso a un reclutador\n"
-            "• /miid — ver tu propio ID\n\n"
-            "Los reclutadores usan: /capacitacion, /ficha, /registrarme, /ayuda.",
+            santiago_menu_text(),
             reply_markup=main_menu_keyboard(),
         )
         return
@@ -143,14 +180,16 @@ async def cmd_ayuda(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     await update.message.reply_text(
         "Comandos:\n"
-        "• /capacitacion — inducción paso a paso (pago, PCN, NIDEC, cómo "
-        "presentarte, seguimiento)\n"
+        "• /capacitacion — inducción en 12 pasos (protocolo Human Element)\n"
+        "• /vacantes — prestaciones, horarios y nómina por empresa (PCN, "
+        "NIDEC, CEDIS, PIASA)\n"
         "• /ficha — manda la ficha de un candidato a Santiago\n"
         "• /registrarme — registra tus datos para nómina (nombre, cuenta o "
         "CLABE, ciudad)\n"
         "• /miid — ver tu ID de Telegram\n"
         "• /cancelar — cancela lo que estés haciendo\n\n"
-        "También puedes escribirme tu duda directamente y te contesto.",
+        "También puedes escribirme tu duda directamente y te contesto. Las "
+        "rutas y los puntos de reclutamiento se confirman con Santiago.",
     )
 
 
@@ -162,9 +201,58 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         await start_training(update, context, query)
     elif action == "ayuda":
         await update.effective_message.reply_text(
-            "Comandos: /capacitacion, /ficha, /registrarme, /miid, /cancelar. "
-            "O escríbeme tu duda directamente."
+            "Comandos: /capacitacion, /vacantes, /ficha, /registrarme, /miid, "
+            "/cancelar. O escríbeme tu duda directamente."
         )
+    elif action == "vac":
+        await query.edit_message_text(
+            VACANTES_INTRO, reply_markup=companies_keyboard()
+        )
+    elif action == "main":
+        user = update.effective_user
+        if is_santiago(user.id):
+            await query.edit_message_text(
+                santiago_menu_text(), reply_markup=main_menu_keyboard()
+            )
+        else:
+            nombre = recruiter_name(user.id) or (user.first_name or "reclutador")
+            await query.edit_message_text(
+                main_menu_text(nombre), reply_markup=main_menu_keyboard()
+            )
+
+
+# ---------------------------------------------------------------------------
+# Vacantes: una página por empresa (prestaciones, horarios, nómina).
+# Sin rutas ni puntos de reclutamiento.
+# ---------------------------------------------------------------------------
+async def cmd_vacantes(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if update.effective_chat.type != "private":
+        await update.message.reply_text(
+            "Las vacantes se ven en privado, escríbeme directo."
+        )
+        return
+    if not is_allowed(update.effective_user.id):
+        await update.message.reply_text(NOT_REGISTERED_TEXT)
+        return
+    await update.message.reply_text(
+        VACANTES_INTRO, reply_markup=companies_keyboard()
+    )
+
+
+async def vacantes_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    await query.answer()
+    if query.data == "vac:list":
+        await query.edit_message_text(
+            VACANTES_INTRO, reply_markup=companies_keyboard()
+        )
+        return
+    empresa = query.data.split(":")[1]
+    page = COMPANY_PAGES[empresa]
+    await query.edit_message_text(
+        f"{page['title']}\n\n{page['text']}",
+        reply_markup=company_back_keyboard(),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -379,8 +467,10 @@ async def train_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         save_json(config.RECRUITERS_FILE, recs)
         await query.edit_message_text(
             "¡Listo! Terminaste la capacitación 🎉\n\n"
-            "Recuerda: capta, filtra, informa, registra, confirma y da "
-            "seguimiento. Si te queda alguna duda, pregúntame aquí mismo."
+            "Recuerda el protocolo: publica, únete a grupos, informa, valida, "
+            "captura la ficha, confirma asistencia, recuerda por quién va y da "
+            "seguimiento hasta tu pago. Si te queda alguna duda, pregúntame "
+            "aquí mismo."
         )
         return
     step = int(parts[2])
@@ -680,8 +770,8 @@ async def group_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if not (mentioned or replied_to_bot):
         return
     await msg.reply_text(
-        "Hola, en el grupo solo respondo comandos: /capacitacion, /ficha, "
-        "/registrarme y /ayuda. Para platicar, escríbeme en privado."
+        "Hola, en el grupo solo respondo comandos: /capacitacion, /vacantes, "
+        "/ficha, /registrarme y /ayuda. Para platicar, escríbeme en privado."
     )
 
 
@@ -743,8 +833,13 @@ def build_handlers():
         CommandHandler("ayuda", cmd_ayuda),
         CommandHandler("registrar", cmd_registrar, filters=filters.ChatType.PRIVATE),
         CommandHandler("capacitacion", cmd_capacitacion),
+        CommandHandler("vacantes", cmd_vacantes),
         CommandHandler("cancelar", cmd_cancelar),
-        CallbackQueryHandler(menu_callback, pattern=r"^menu:(cap|ayuda)$"),
+        CallbackQueryHandler(menu_callback, pattern=r"^menu:(cap|ayuda|vac|main)$"),
+        CallbackQueryHandler(
+            vacantes_callback,
+            pattern=r"^(company:(PCN|NIDEC|CEDIS|PIASA)|vac:list)$",
+        ),
         CallbackQueryHandler(train_callback, pattern=r"^train:(next:\d+|done)$"),
         reg_conv,
         ficha_conv,
