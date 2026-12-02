@@ -33,6 +33,10 @@ REGISTERED_FILE: str = os.path.join(DATA_DIR, "registered.json")
 RECRUITERS_FILE: str = os.path.join(DATA_DIR, "recruiters.json")
 FICHAS_FILE: str = os.path.join(DATA_DIR, "fichas.json")
 DRAFTS_FILE: str = os.path.join(DATA_DIR, "drafts.json")
+META_FILE: str = os.path.join(DATA_DIR, "meta.json")
+
+# Hora (Ciudad de México) del resumen nocturno automático para Santiago.
+RESUMEN_HOUR: int = max(0, min(23, _int_env("RESUMEN_HOUR", 21)))
 
 
 def supabase_config() -> tuple[str, str]:

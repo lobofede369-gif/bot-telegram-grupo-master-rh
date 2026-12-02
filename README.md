@@ -44,6 +44,12 @@ de 2026.
      ve su capacitación, sus fichas y cuánto lleva estimado por ellas
      (solo cifras del reclutador; es estimado porque solo cuentan los
      candidatos válidos, los que se queden sus 2 días).
+7. **Le manda a Santiago un resumen cada noche** (21:00, hora de Ciudad
+   de México): fichas del día por reclutador, quién terminó la
+   capacitación, quién va a medias, fichas a medias y estimado de la
+   semana por reclutador (solo cifras del reclutador). Santiago también
+   lo puede pedir cuando quiera con **/resumen** (solo él). Si no hubo
+   movimiento, el resumen lo dice en una línea.
 
 En los grupos solo responde a comandos y a menciones directas. No publica
 en grupos ni busca candidatos.
@@ -59,8 +65,10 @@ Supabase falla.
 
 1. Crea un proyecto gratis en https://supabase.com (Free tier).
 2. En el panel del proyecto: **SQL Editor → New query** → pega el
-   archivo `supabase_schema.sql` completo → **Run**. Crea 4 tablas:
-   `registered`, `recruiters`, `fichas` y `ficha_drafts`.
+   archivo `supabase_schema.sql` completo → **Run**. Crea 5 tablas:
+   `registered`, `recruiters`, `fichas`, `ficha_drafts` y `meta` (la
+   tabla `meta` guarda valores como la fecha del último resumen
+   nocturno, para no mandarlo dos veces).
 3. En Render (servicio → **Environment**) agrega:
    - `SUPABASE_URL` = `https://<tu-proyecto>.supabase.co`
    - `SUPABASE_SERVICE_KEY` = la clave `service_role` (Settings → API).
@@ -171,6 +179,7 @@ propia clave como variable de entorno:
 | `FABLEAI_MODEL` | no | Def: `claude-sonnet-5-5` |
 | `SUPABASE_URL` | no | URL del proyecto Supabase (memoria persistente) |
 | `SUPABASE_SERVICE_KEY` | no | Clave `service_role` de Supabase (secreta) |
+| `RESUMEN_HOUR` | no | Hora (Ciudad de México) del resumen nocturno automático para Santiago (def: 21) |
 | `RENDER_EXTERNAL_URL` | sí en webhook | La pone Render sola |
 
 ## Comandos del bot
@@ -185,6 +194,7 @@ propia clave como variable de entorno:
 | `/registrarme` | registrado | Registro para nómina (3 datos) |
 | `/miid` | cualquiera | Muestra tu ID de Telegram |
 | `/registrar <id> [nombre]` | solo Santiago | Da acceso a un reclutador |
+| `/resumen` | solo Santiago | Resumen del día (fichas, capacitación, borradores, estimado de la semana); también se manda solo cada noche a las 21:00 CDMX |
 | `/ayuda` | registrado | Lista de comandos |
 | `/cancelar` | en conversación | Cancela lo que estés haciendo |
 
@@ -208,9 +218,10 @@ memory.py         Memoria: borrador de ficha, avance, fichas y dinero
                   estimado del reclutador (solo cifras del reclutador)
 store.py          Almacenamiento: JSON local o Supabase (según variables),
                   con respaldo a JSON local si Supabase falla
-supabase_schema.sql  Tablas de Supabase para la memoria (4 tablas)
+supabase_schema.sql  Tablas de Supabase para la memoria (5 tablas)
 data/             registered.json (allowlist), recruiters.json, fichas.json,
-                  drafts.json (borradores de ficha)
+                  drafts.json (borradores de ficha), meta.json (valores
+                  meta, p. ej. fecha del último resumen nocturno)
 tests/            test_bot.py (validadores y seguridad de contenido),
                   test_flows.py (flujos completos simulados)
 render.yaml       Servicio web gratis de Render
@@ -241,7 +252,11 @@ TELEGRAM_BOT_TOKEN=x FABLEAI_API_KEY=x SANTIAGO_TELEGRAM_ID=1 \
   confirmar.
 - `GET /health` responde 200 `ok`: sirve para el ping de UptimeRobot
   que mantiene despierto el servicio gratis de Render (se duerme a los
-  15 minutos sin tráfico).
+  15 minutos sin tráfico). Ese mismo ping es el reloj del resumen
+  nocturno: entre las 21:00 y las 21:05 (hora de Ciudad de México, se
+  cambia con `RESUMEN_HOUR`) el bot le manda el resumen del día a
+  Santiago, una sola vez (la fecha queda guardada en `meta` para no
+  repetirlo aunque se reinicie el servicio).
 - El bot no contesta a desconocidos ni a candidatos. Si un reclutador
   cambia de teléfono, su ID de Telegram no cambia: sigue registrado.
 - Si FableAI se queda sin crédito, las preguntas libres fallan con aviso;

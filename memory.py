@@ -18,8 +18,20 @@ capacitación). La tarifa de PCN depende del nivel de ESA semana y
 aplica a TODOS los de esa empresa y semana.
 """
 import datetime
+from zoneinfo import ZoneInfo
 
 from points import normalizar
+
+# Hora local del equipo (los envíos se guardan en UTC en el servidor).
+TZ_CDMX = ZoneInfo("America/Mexico_City")
+
+_DIAS_SEMANA = [
+    "lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo",
+]
+_MESES = [
+    "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+    "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+]
 
 # --- Pago del reclutador por candidato válido (guía oficial) ---
 # Nombres tal como quedan en la ficha (campo "empresa").
@@ -186,6 +198,175 @@ def texto_avance(nombre: str, training_step: int, training_done: bool,
         lines.append(
             "Es estimado: solo cuentan los candidatos válidos (2 días). "
             "Pregúntame «¿cuánto llevo ganado?» para el detalle."
+        )
+    return "\n".join(lines)
+
+
+def ficha_fecha_cdmx(ficha: dict) -> datetime.date | None:
+    """Fecha de envío de la ficha en hora de Ciudad de México. El
+    servidor guarda enviado_en en UTC (sin zona en JSON local, con
+    zona en Supabase). None si no se puede leer."""
+    raw = ficha.get("enviado_en") or ""
+    try:
+        dt = datetime.datetime.fromisoformat(str(raw))
+    except (ValueError, TypeError):
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.astimezone(TZ_CDMX).date()
+
+
+def count_draft_fields(draft: dict) -> int:
+    """Cuántos de los 10 datos de la ficha ya tiene el borrador."""
+    draft = draft or {}
+    campos = [
+        "nombre", "edad", "telefono", "colonia", "empresa", "puesto",
+        "fecha", "punto", "hora", "lider",
+    ]
+    return sum(1 for f in campos if str(draft.get(f) or "").strip())
+
+
+def _fecha_larga(fecha: datetime.date) -> str:
+    return (
+        f"{_DIAS_SEMANA[fecha.weekday()]} {fecha.day} "
+        f"de {_MESES[fecha.month - 1]}"
+    )
+
+
+def _nombre_reclutador(uid, recruiters: dict, registered: dict) -> str:
+    rec = (recruiters or {}).get(str(uid)) or {}
+    nombre = str(rec.get("nombre") or "").strip()
+    if nombre:
+        return nombre
+    reg = (registered or {}).get(str(uid)) or {}
+    nombre = str(reg.get("nombre") or "").strip()
+    return nombre or f"ID {uid}"
+
+
+def texto_resumen(
+    fichas: list[dict],
+    recruiters: dict,
+    registered: dict,
+    drafts: dict,
+    today: datetime.date,
+) -> str:
+    """Resumen del día para Santiago: fichas de hoy, capacitación,
+    fichas a medias y estimado de la semana. Solo datos guardados,
+    nada inventado."""
+    fichas = fichas or []
+    recruiters = recruiters or {}
+    registered = registered or {}
+    drafts = drafts or {}
+
+    # Fichas de hoy (fecha de envío en CDMX), agrupadas por reclutador.
+    hoy = [f for f in fichas if ficha_fecha_cdmx(f) == today]
+    por_reclutador: dict[str, list] = {}
+    for f in hoy:
+        por_reclutador.setdefault(str(f.get("telegram_id")), []).append(f)
+
+    # Capacitación: quién terminó hoy y quién va a medias.
+    terminaron: list[str] = []
+    a_medias: list[tuple[str, int]] = []
+    for uid, rec in recruiters.items():
+        nombre = _nombre_reclutador(uid, recruiters, registered)
+        if rec.get("capacitacion") == "completa" and rec.get(
+            "capacitacion_en"
+        ) == today.isoformat():
+            terminaron.append(nombre)
+            continue
+        try:
+            step = int(rec.get("training_step") or 0)
+        except (TypeError, ValueError):
+            step = 0
+        if step > 0:
+            a_medias.append((nombre, step + 1))
+
+    # Borradores de ficha todavía abiertos.
+    pendientes: list[tuple[str, str, int]] = []
+    for uid, draft in drafts.items():
+        if not draft:
+            continue
+        candidato = str((draft or {}).get("nombre") or "").strip()
+        pendientes.append((
+            _nombre_reclutador(uid, recruiters, registered),
+            candidato,
+            count_draft_fields(draft),
+        ))
+
+    # Estimado de la semana en curso (sábado a viernes) por reclutador.
+    inicio_semana = week_start(today)
+    dinero: list[tuple[str, int, str]] = []
+    uids = {
+        str(f.get("telegram_id"))
+        for f in fichas
+        if f.get("telegram_id") is not None
+    }
+    for uid in uids:
+        semana = []
+        for f in fichas:
+            if str(f.get("telegram_id")) != uid:
+                continue
+            fecha = ficha_fecha_cdmx(f)
+            if fecha is not None and inicio_semana <= fecha <= today:
+                semana.append(f)
+        if not semana:
+            continue
+        est = estimate_money(semana)
+        if est["total"] <= 0:
+            continue
+        partes = [
+            f"{empresa} {entry['count']} = {_fmt_money(entry['amount'])}"
+            for empresa, entry in est["by_company"].items()
+        ]
+        dinero.append((
+            _nombre_reclutador(uid, recruiters, registered),
+            est["total"],
+            ", ".join(partes),
+        ))
+
+    if not hoy and not terminaron and not a_medias and not pendientes and not dinero:
+        return (
+            f"Resumen de hoy, {_fecha_larga(today)}:\n\n"
+            "Hoy no hubo movimiento: sin fichas, sin avances de "
+            "capacitación y sin borradores pendientes."
+        )
+
+    lines = [f"Resumen de hoy, {_fecha_larga(today)}:", ""]
+    if hoy:
+        lines.append(f"📋 Fichas de hoy ({len(hoy)}):")
+        for uid, fs in por_reclutador.items():
+            nombre = _nombre_reclutador(uid, recruiters, registered)
+            lines.append(f"• {nombre} ({len(fs)}):")
+            for f in fs:
+                detalle = f"{f.get('nombre', '')} — {f.get('empresa', '')}"
+                if f.get("puesto"):
+                    detalle += f", {f['puesto']}"
+                if f.get("hora"):
+                    detalle += f", {f['hora']}"
+                if f.get("punto"):
+                    detalle += f" en {f['punto']}"
+                lines.append(f"  – {detalle}")
+        lines.append("")
+    if terminaron or a_medias:
+        lines.append("🎓 Capacitación:")
+        for nombre in terminaron:
+            lines.append(f"• {nombre} terminó la capacitación hoy 🎉")
+        for nombre, paso in a_medias:
+            lines.append(f"• {nombre} va en el paso {paso} de 12")
+        lines.append("")
+    if pendientes:
+        lines.append("📝 Fichas a medias:")
+        for nombre, candidato, n in pendientes:
+            quien = candidato or "sin nombre todavía"
+            lines.append(f"• {nombre} — {quien} ({n} de 10 datos)")
+        lines.append("")
+    if dinero:
+        lines.append("💰 Estimado esta semana (sábado a viernes):")
+        for nombre, total, partes in dinero:
+            lines.append(f"• {nombre}: {_fmt_money(total)} estimado ({partes})")
+        lines.append(
+            "Es estimado: solo cuentan los candidatos válidos, los que "
+            "se queden sus 2 días de trabajo."
         )
     return "\n".join(lines)
 

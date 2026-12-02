@@ -6,6 +6,8 @@ Colecciones (mismo contenido en los dos backends):
   training_step, capacitacion, capacitacion_en}}
 - fichas: lista de fichas enviadas a Santiago.
 - drafts: borradores de ficha por reclutador {user_id: {campo: valor}}.
+- meta: valores meta {clave: {"valor": ...}} (p. ej. fecha del último
+  resumen nocturno).
 
 Backend:
 - Local (por defecto): archivos JSON en ./data/. En el plan gratis de
@@ -34,6 +36,7 @@ _LOCAL_FILES = {
     "recruiters": lambda: config.RECRUITERS_FILE,
     "fichas": lambda: config.FICHAS_FILE,
     "drafts": lambda: config.DRAFTS_FILE,
+    "meta": lambda: config.META_FILE,
 }
 
 _COLLECTION_DEFAULTS = {
@@ -41,6 +44,7 @@ _COLLECTION_DEFAULTS = {
     "recruiters": {},
     "fichas": [],
     "drafts": {},
+    "meta": {},
 }
 
 # Colección -> (tabla Supabase, clave primaria).
@@ -49,6 +53,7 @@ _SUPABASE_TABLES = {
     "recruiters": ("recruiters", "user_id"),
     "fichas": ("fichas", None),
     "drafts": ("ficha_drafts", "telegram_id"),
+    "meta": ("meta", "clave"),
 }
 
 # Columnas permitidas por tabla (el upsert descarta el resto).
@@ -64,6 +69,7 @@ _SUPABASE_COLUMNS = {
         "enviado_en",
     },
     "ficha_drafts": {"telegram_id", "draft"},
+    "meta": {"clave", "valor"},
 }
 
 
@@ -197,7 +203,7 @@ class SupabaseBackend:
                 self._delete(table, "telegram_id=not.is.null")
             return
         rows = [
-            self._clean_row(table, {"user_id": uid, **rec})
+            self._clean_row(table, {pk: uid, **rec})
             for uid, rec in (data or {}).items()
         ]
         self._upsert(table, rows, pk)
@@ -278,6 +284,23 @@ def clear_draft(user_id: int) -> None:
     if str(user_id) in drafts:
         del drafts[str(user_id)]
         save_collection("drafts", drafts)
+
+
+# --- Valores meta (p. ej. fecha del último resumen nocturno) ---
+def get_meta(clave: str) -> str | None:
+    """Lee un valor meta; None si no existe."""
+    meta = load_collection("meta", {})
+    value = meta.get(clave)
+    if isinstance(value, dict):
+        value = value.get("valor")
+    return value if isinstance(value, str) else None
+
+
+def set_meta(clave: str, valor: str) -> None:
+    """Guarda un valor meta (persiste como el resto: Supabase o JSON)."""
+    meta = load_collection("meta", {})
+    meta[clave] = {"valor": valor}
+    save_collection("meta", meta)
 
 
 # --- Avance de capacitación (largo plazo) ---

@@ -4,7 +4,9 @@ Solo reclutadores (allowlist). Los candidatos nunca usan este bot.
 En grupos el bot solo responde a comandos y a menciones directas.
 """
 import datetime
+import logging
 import time
+from zoneinfo import ZoneInfo
 
 from telegram import (
     InlineKeyboardButton,
@@ -30,15 +32,18 @@ from memory import (
     next_missing_field,
     texto_avance,
     texto_dinero,
+    texto_resumen,
 )
 from points import suggest_cedis_point, texto_sugerencia
 from store import (
     clear_draft,
+    get_meta,
     get_training_step,
     load_collection,
     load_draft,
     save_collection,
     save_draft,
+    set_meta,
     set_training_step,
 )
 from texts import (
@@ -77,6 +82,8 @@ from validation import (
 ) = range(4, 16)
 
 QA_COOLDOWN_SECONDS = 5
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -170,6 +177,8 @@ def santiago_menu_text() -> str:
         f"Hola Santiago, soy {BOT_DISPLAY_NAME}.\n\n"
         "Comandos de admin:\n"
         "• /registrar <id de Telegram> [nombre] — da acceso a un reclutador\n"
+        "• /resumen — resumen del día (también te lo mando solo a las "
+        "9 de la noche)\n"
         "• /miid — ver tu propio ID\n\n"
         "Los reclutadores usan: /capacitacion, /vacantes, /ficha, "
         "/avance, /registrarme, /ayuda."
@@ -199,6 +208,67 @@ async def cmd_avance(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         await update.message.reply_text(NOT_REGISTERED_TEXT)
         return
     await update.message.reply_text(avance_text_for(update.effective_user.id))
+
+
+# ---------------------------------------------------------------------------
+# Resumen para Santiago (/resumen + envío nocturno automático)
+# ---------------------------------------------------------------------------
+def build_resumen_text(today=None) -> str:
+    """Texto del resumen para Santiago (fecha en Ciudad de México)."""
+    if today is None:
+        today = datetime.datetime.now(ZoneInfo("America/Mexico_City")).date()
+    return texto_resumen(
+        load_fichas(),
+        load_recruiters(),
+        load_registered(),
+        load_collection("drafts", {}),
+        today,
+    )
+
+
+async def cmd_resumen(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not is_santiago(update.effective_user.id):
+        await update.message.reply_text("Ese comando es solo para Santiago.")
+        return
+    if update.effective_chat.type != "private":
+        await update.message.reply_text(
+            "El resumen es en privado, escríbeme directo."
+        )
+        return
+    await update.message.reply_text(build_resumen_text())
+
+
+async def maybe_send_nightly_resumen(bot, now=None) -> bool:
+    """Envía el resumen nocturno a Santiago si toca y aún no se mandó
+    hoy. El ping de /health de UptimeRobot (cada 5 min) es el reloj:
+    si la hora de CDMX cae en la ventana RESUMEN_HOUR:00–
+    RESUMEN_HOUR:05 y hoy aún no se mandó, se manda y se guarda la
+    fecha en meta (persiste entre redeploys). Nunca levanta
+    excepciones: /health no debe fallar por esto."""
+    try:
+        if bot is None or config.SANTIAGO_TELEGRAM_ID is None:
+            return False
+        tz = ZoneInfo("America/Mexico_City")
+        if now is None:
+            now = datetime.datetime.now(tz)
+        elif now.tzinfo is None:
+            now = now.replace(tzinfo=tz)
+        now = now.astimezone(tz)
+        if now.hour != config.RESUMEN_HOUR or now.minute >= 5:
+            return False
+        today = now.date()
+        if get_meta("resumen_enviado") == today.isoformat():
+            return False
+        await bot.send_message(
+            chat_id=config.SANTIAGO_TELEGRAM_ID,
+            text=build_resumen_text(today),
+        )
+        set_meta("resumen_enviado", today.isoformat())
+        logger.info("Resumen nocturno enviado (%s).", today.isoformat())
+        return True
+    except Exception:
+        logger.warning("No se pudo mandar el resumen nocturno.", exc_info=True)
+        return False
 
 
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1198,6 +1268,7 @@ def build_handlers():
         CommandHandler("miid", cmd_miid),
         CommandHandler("ayuda", cmd_ayuda),
         CommandHandler("registrar", cmd_registrar, filters=filters.ChatType.PRIVATE),
+        CommandHandler("resumen", cmd_resumen),
         CommandHandler("capacitacion", cmd_capacitacion),
         CommandHandler("vacantes", cmd_vacantes),
         CommandHandler("avance", cmd_avance),

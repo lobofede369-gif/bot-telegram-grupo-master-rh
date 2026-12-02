@@ -3,7 +3,7 @@
 -- CÓMO USARLO (una sola vez):
 --   1. Crea un proyecto gratis en https://supabase.com (Free tier).
 --   2. En el panel del proyecto: SQL Editor -> New query -> pega este
---      archivo completo -> Run. (Crea las 4 tablas.)
+--      archivo completo -> Run. (Crea las 5 tablas.)
 --   3. En Render (servicio bot-telegram-grupo-master-rh -> Environment):
 --        SUPABASE_URL = https://<tu-proyecto>.supabase.co
 --        SUPABASE_SERVICE_KEY = la "service_role" key (Settings -> API
@@ -67,6 +67,13 @@ create table if not exists ficha_drafts (
 comment on table ficha_drafts is
     'Borrador de la ficha en curso por reclutador (se borra al enviarse).';
 
+create table if not exists meta (
+    clave text primary key,
+    valor text not null default ''
+);
+comment on table meta is
+    'Valores meta del bot (p. ej. resumen_enviado = fecha del último resumen nocturno).';
+
 -- Índices para el historial y el dinero estimado por reclutador.
 create index if not exists fichas_telegram_id_idx
     on fichas (telegram_id);
@@ -79,3 +86,4 @@ alter table registered enable row level security;
 alter table recruiters enable row level security;
 alter table fichas enable row level security;
 alter table ficha_drafts enable row level security;
+alter table meta enable row level security;
