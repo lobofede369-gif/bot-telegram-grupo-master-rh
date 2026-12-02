@@ -1,4 +1,5 @@
 """Validadores puros (sin Telegram) para registro y fichas. Testeables."""
+import datetime
 import re
 
 
@@ -47,13 +48,32 @@ def valid_telefono(text: str) -> bool:
 
 
 def valid_fecha(text: str) -> bool:
-    """Fecha DD/MM o DD/MM/AAAA."""
+    """Fecha DD/MM o DD/MM/AAAA. El día debe existir en ese mes
+    (31/02 o 31/04 no valen); 29/02 se acepta sin año porque hay años
+    bisiestos."""
     t = (text or "").strip()
     m = re.fullmatch(r"(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?", t)
     if not m:
         return False
     dia, mes = int(m.group(1)), int(m.group(2))
-    return 1 <= dia <= 31 and 1 <= mes <= 12
+    if not 1 <= mes <= 12:
+        return False
+    anio = m.group(3)
+    if anio is not None:
+        anio = int(anio)
+        if anio < 100:
+            anio += 2000
+        try:
+            datetime.date(anio, mes, dia)
+        except ValueError:
+            return False
+        return True
+    # Sin año: se valida contra un año bisiesto para no rechazar 29/02.
+    try:
+        datetime.date(2024, mes, dia)
+    except ValueError:
+        return False
+    return True
 
 
 def normalizar_hora(text):
