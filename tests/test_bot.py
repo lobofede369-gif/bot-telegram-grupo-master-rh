@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from validation import (  # noqa: E402
     format_ficha,
+    normalizar_hora,
     valid_ciudad,
     valid_cuenta,
     valid_edad,
@@ -16,6 +17,7 @@ from validation import (  # noqa: E402
     valid_nombre,
     valid_telefono,
 )
+from points import suggest_cedis_point, texto_sugerencia  # noqa: E402
 
 FAILURES = []
 
@@ -50,6 +52,14 @@ check("fecha DD/MM/AAAA válida", valid_fecha("05/12/2026"))
 check("fecha inválida (mes 13)", not valid_fecha("05/13"))
 check("fecha con texto inválida", not valid_fecha("mañana"))
 
+# --- Hora de cita escrita a mano ---
+check("hora 9:30 válida", normalizar_hora("9:30") == "9:30 a. m.")
+check("hora 9:30 a.m. válida", normalizar_hora("9:30 a.m.") == "9:30 a. m.")
+check("hora 09:30 am válida", normalizar_hora("09:30 am") == "9:30 a. m.")
+check("hora con texto inválida", normalizar_hora("mañana") is None)
+check("hora 13:00 inválida", normalizar_hora("13:00") is None)
+check("hora 9:3 inválida", normalizar_hora("9:3") is None)
+
 # --- Formato de ficha ---
 ficha = format_ficha(
     {
@@ -80,10 +90,17 @@ check("ficha sin líder muestra guion", "Líder: —" in format_ficha({"lider": 
 # 2) Nunca la cifra de NIDEC que recibe Santiago ($1,500) en textos del bot.
 # 3) Las cifras del reclutador sí están: PCN $540/$600/$720/$840, NIDEC $900,
 #    CEDIS $500, PIASA $500.
-# 4) Nunca nombres de rutas ni puntos de reclutamiento: esos se confirman
-#    con Santiago. El punto de reunión para entrevistas de PCN/NIDEC
+# 4) Nunca nombres de rutas ni puntos de reclutamiento en las páginas
+#    de /vacantes ni en la base de conocimiento: esos se confirman con
+#    Santiago. El punto de reunión para entrevistas de PCN/NIDEC/PIASA
 #    (AutoZone) sí está permitido: es punto fijo de entrevista, no de
 #    reclutamiento, y la ficha depende de él.
+#    EXCEPCIÓN: points.py SÍ contiene los puntos CEDIS y paradas de
+#    transporte verificadas, pero solo para la sugerencia automática de
+#    la ficha (nunca se listan en páginas ni en respuestas libres). Por
+#    eso points.py NO está en VISIBLE_FILES: el chequeo de abajo cubre
+#    texts.py, handlers.py y ai.py, donde no debe aparecer ningún nombre
+#    de punto o ruta.
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VISIBLE_FILES = [
     os.path.join(BASE, "texts.py"),
@@ -200,6 +217,121 @@ for _name, _page in COMPANY_PAGES.items():
         f"página {_name} sin rutas/puntos",
         not any(p in _page["text"] for p in FORBIDDEN_PLACES),
     )
+
+# --- Sugerencia de punto CEDIS (solo para la ficha) ---
+# Cada fila de la tabla: colonia -> punto, cita (salida - 10 min), recorrido.
+_CASOS_PUNTO = [
+    ("Pueblo Nuevo", "Pueblo Nuevo (carnicería Méndez)", "5:50", 1),
+    ("Portal de Santa Rosa", "Pueblo Nuevo (carnicería Méndez)", "5:50", 1),
+    ("Prados de Santa Rosa", "Pueblo Nuevo (carnicería Méndez)", "5:50", 1),
+    ("Valle Santa Elena", "Valle Santa Elena", "6:30", 1),
+    ("Privadas de Santa Clara", "Santa Clara (puente)", "6:40", 1),
+    ("Real de Palmas", "Real de Palmas (carnicería GM)", "6:50", 1),
+    ("Real San Pedro", "Real San Pedro", "7:05", 1),
+    ("Villas de Alcalá", "Villas de Alcalá (Seven)", "7:15", 1),
+    ("Paseo del Roble", "Paseo del Roble (Casas ARA, Bodega Aurrera)", "7:15", 1),
+    ("Villas del Carrizal", "Real del Sol (OXXO Real del Sol, Calle Océano 502)", "7:25", 1),
+    ("Real del Sol", "Real del Sol (OXXO Real del Sol, Calle Océano 502)", "7:25", 1),
+    ("Ciénega Centro", "Ciénega Centro (Coppel)", "7:30", 1),
+    ("Bella Vista", "Bella Vista (Oxxo)", "7:40", 1),
+    ("Los Ruiseñores", "Ruiseñor", "7:45", 1),
+    ("Los Pilares", "Pilares", "8:05", 1),
+    ("Valle del Norte", "Valle del Norte (2do Oxxo)", "8:50", 2),
+    ("Bosques de los Nogales", "Bosques de los Nogales (Bodega Aurrera, rotonda)", "9:00", 2),
+    ("Buena Vista", "Jaral (7-Eleven, calle El Jaral)", "9:20", 2),
+    ("El Jaral", "Jaral (7-Eleven, calle El Jaral)", "9:20", 2),
+    ("Huertas de San Mario", "Villas del Arco (guardería, costado de bodega)", "9:30", 2),
+    ("Villas del Arco", "Villas del Arco (guardería, costado de bodega)", "9:30", 2),
+]
+for _colonia, _punto, _cita, _rec in _CASOS_PUNTO:
+    _sug = suggest_cedis_point(_colonia)
+    check(
+        f"sugerencia {_colonia} -> {_punto}",
+        _sug is not None
+        and _sug["punto"] == _punto
+        and _sug["cita"] == _cita
+        and _sug["recorrido"] == _rec,
+    )
+
+# Colonias que nunca se auto-mapean: se derivan a Santiago.
+for _ambigua in [
+    "San Isidro",
+    "Santa Rosa",
+    "Carrizalejo",
+    "Villas de Carrizalejo",
+    "Colonia Inventada",
+    "",
+]:
+    check(
+        f"sin sugerencia para '{_ambigua}'",
+        suggest_cedis_point(_ambigua) is None,
+    )
+
+# --- Nota de ruta diaria cercana y aviso de punto lejano ---
+_sug_felix = suggest_cedis_point("Félix U. Gómez")
+check(
+    "Félix U. Gómez sugiere Pueblo Nuevo 5:50",
+    _sug_felix is not None
+    and _sug_felix["punto"] == "Pueblo Nuevo (carnicería Méndez)"
+    and _sug_felix["cita"] == "5:50",
+)
+check(
+    "Félix U. Gómez trae nota de ruta 6:43",
+    _sug_felix is not None
+    and _sug_felix["nota_transporte"] is not None
+    and "6:43" in _sug_felix["nota_transporte"],
+)
+check(
+    "Félix U. Gómez marca punto lejano 16 km",
+    _sug_felix is not None
+    and _sug_felix["lejos"] is True
+    and _sug_felix["distancia_km"] == 16,
+)
+check(
+    "texto Félix trae aviso de lejos y ruta",
+    _sug_felix is not None
+    and "lejos" in texto_sugerencia(_sug_felix)
+    and "16 km" in texto_sugerencia(_sug_felix)
+    and "6:43" in texto_sugerencia(_sug_felix),
+)
+for _col in ["Portal de Santa Rosa", "Prados de Santa Rosa"]:
+    _sug_pr = suggest_cedis_point(_col)
+    check(
+        f"{_col} trae nota Guadalupe–Apodaca",
+        _sug_pr is not None
+        and _sug_pr["nota_transporte"] is not None
+        and "Guadalupe–Apodaca" in _sug_pr["nota_transporte"]
+        and "7:16" in _sug_pr["nota_transporte"]
+        and "7:39" in _sug_pr["nota_transporte"],
+    )
+    check(
+        f"{_col} no marca punto lejano",
+        _sug_pr is not None and _sug_pr["lejos"] is False,
+    )
+_sug_arco = suggest_cedis_point("Villas del Arco")
+check(
+    "Villas del Arco sin nota de ruta",
+    _sug_arco is not None and _sug_arco["nota_transporte"] is None,
+)
+check(
+    "Villas del Arco sin aviso de lejos",
+    _sug_arco is not None and _sug_arco["lejos"] is False,
+)
+check(
+    "texto sugerencia trae punto, cita y recorrido",
+    _sug_arco is not None
+    and "Villas del Arco (guardería, costado de bodega)" in texto_sugerencia(_sug_arco)
+    and "9:30" in texto_sugerencia(_sug_arco)
+    and "Recorrido 2" in texto_sugerencia(_sug_arco),
+)
+
+# La base de conocimiento de la IA sigue sin puntos ni rutas.
+from texts import GUIDE_KNOWLEDGE  # noqa: E402
+
+check(
+    "base de conocimiento sin rutas/puntos",
+    not any(p in GUIDE_KNOWLEDGE for p in FORBIDDEN_PLACES),
+)
 
 print()
 if FAILURES:

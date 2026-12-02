@@ -54,13 +54,16 @@ class FakeMessage:
         self.reply_to_message = None
         self.replies = []
         self.edits = []
+        self.markups = []
 
     async def reply_text(self, text, **kwargs):
         self.replies.append(text)
+        self.markups.append(kwargs.get("reply_markup"))
         return self
 
     async def edit_message_text(self, text, **kwargs):
         self.edits.append(text)
+        self.markups.append(kwargs.get("reply_markup"))
         return self
 
     async def reply_chat_action(self, *a, **k):
@@ -78,6 +81,7 @@ class FakeQuery:
 
     async def edit_message_text(self, text, **kwargs):
         self.message.edits.append(text)
+        self.message.markups.append(kwargs.get("reply_markup"))
         return self.message
 
 
@@ -265,6 +269,194 @@ async def main():
     check("ficha enviada a Santiago", any(
         c == 999 and "FICHA" in t and "Jesús Emmanuel" in t for c, t in bot.sent
     ))
+
+    # 6b. Ficha CEDIS: el bot sugiere el punto según la colonia y la
+    # hora viene del punto (sin botones 9:00/10:00).
+    bot.sent.clear()
+    upd, m = msg_update(user, "/ficha")
+    state = await H.ficha_start(upd, ctx)
+    check("ficha CEDIS inicia en NOMBRE", state == H.FICHA_NOMBRE)
+    for fn, text, expected in [
+        (H.ficha_nombre, "Miguel Angel Dominguez Fuentes", H.FICHA_EDAD),
+        (H.ficha_edad, "26", H.FICHA_TELEFONO),
+        (H.ficha_telefono, "8134159512", H.FICHA_COLONIA),
+    ]:
+        upd, m = msg_update(user, text)
+        state = await fn(upd, ctx)
+        check(f"ficha CEDIS avanza tras {fn.__name__}", state == expected)
+    upd, m = msg_update(user, "Villas del Arco")
+    state = await H.ficha_colonia(upd, ctx)
+    check("ficha CEDIS colonia -> EMPRESA", state == H.FICHA_EMPRESA)
+    kb = m.markups[-1]
+    check("ficha ofrece 4 empresas", kb is not None and {
+        b.callback_data for row in kb.inline_keyboard for b in row
+    } == {"ficha:empresa:PCN", "ficha:empresa:NIDEC",
+          "ficha:empresa:CEDIS", "ficha:empresa:PIASA"})
+    upd, m = query_update(user, "ficha:empresa:CEDIS")
+    state = await H.ficha_empresa_callback(upd, ctx)
+    check("ficha empresa CEDIS -> PUESTO", state == H.FICHA_PUESTO)
+    check("ficha CEDIS ofrece Picker", any(
+        b.callback_data == "ficha:puesto:Picker"
+        for row in m.markups[-1].inline_keyboard for b in row
+    ))
+    upd, m = query_update(user, "ficha:puesto:Picker")
+    state = await H.ficha_puesto_callback(upd, ctx)
+    check("ficha CEDIS puesto -> FECHA", state == H.FICHA_FECHA)
+    upd, m = msg_update(user, "03/12")
+    state = await H.ficha_fecha(upd, ctx)
+    check("ficha CEDIS fecha salta HORA y va a PUNTO", state == H.FICHA_PUNTO)
+    check("ficha CEDIS sugiere Villas del Arco", any(
+        "Villas del Arco (guardería, costado de bodega)" in r for r in m.replies
+    ))
+    check("ficha CEDIS sugiere cita 9:30", any(
+        "9:30" in r for r in m.replies
+    ))
+    upd, m = query_update(user, "ficha:punto:confirm")
+    state = await H.ficha_punto_callback(upd, ctx)
+    check("ficha CEDIS punto confirmado -> LIDER", state == H.FICHA_LIDER)
+    upd, m = msg_update(user, "Nidia")
+    state = await H.ficha_lider(upd, ctx)
+    check("ficha CEDIS líder -> CONFIRMAR", state == H.FICHA_CONFIRMAR)
+    upd, m = query_update(user, "ficha:confirm")
+    state = await H.ficha_confirm_callback(upd, ctx)
+    check("ficha CEDIS termina", state == -1)
+    fichas = json.load(open(config.FICHAS_FILE))
+    check("ficha CEDIS guardada con punto y hora", len(fichas) == 2
+          and fichas[1]["empresa"] == "CEDIS Salinas"
+          and fichas[1]["punto"] == "Villas del Arco (guardería, costado de bodega)"
+          and fichas[1]["hora"] == "9:30 a. m.")
+
+    # 6c. Ficha CEDIS con colonia desconocida: se deriva a Santiago,
+    # punto y hora se escriben a mano.
+    bot.sent.clear()
+    upd, m = msg_update(user, "/ficha")
+    state = await H.ficha_start(upd, ctx)
+    for fn, text, expected in [
+        (H.ficha_nombre, "Ana López García", H.FICHA_EDAD),
+        (H.ficha_edad, "30", H.FICHA_TELEFONO),
+        (H.ficha_telefono, "8112345678", H.FICHA_COLONIA),
+    ]:
+        upd, m = msg_update(user, text)
+        state = await fn(upd, ctx)
+    upd, m = msg_update(user, "Colonia Inventada")
+    state = await H.ficha_colonia(upd, ctx)
+    check("ficha colonia desconocida -> EMPRESA", state == H.FICHA_EMPRESA)
+    upd, m = query_update(user, "ficha:empresa:CEDIS")
+    state = await H.ficha_empresa_callback(upd, ctx)
+    upd, m = query_update(user, "ficha:puesto:Maniobras de armado")
+    state = await H.ficha_puesto_callback(upd, ctx)
+    check("ficha CEDIS puesto -> FECHA", state == H.FICHA_FECHA)
+    upd, m = msg_update(user, "03/12")
+    state = await H.ficha_fecha(upd, ctx)
+    check("ficha CEDIS desconocida va a PUNTO", state == H.FICHA_PUNTO)
+    check("ficha CEDIS desconocida deriva a Santiago", any(
+        "se confirma con Santiago" in r for r in m.replies
+    ))
+    upd, m = msg_update(user, "Real del Sol")
+    state = await H.ficha_punto_text(upd, ctx)
+    check("ficha CEDIS punto manual -> HORA_MANUAL", state == H.FICHA_HORA_MANUAL)
+    upd, m = msg_update(user, "mañana")
+    state = await H.ficha_hora_manual(upd, ctx)
+    check("hora manual inválida se rechaza", state == H.FICHA_HORA_MANUAL)
+    upd, m = msg_update(user, "9:30")
+    state = await H.ficha_hora_manual(upd, ctx)
+    check("hora manual válida -> LIDER", state == H.FICHA_LIDER)
+    upd, m = msg_update(user, "no")
+    state = await H.ficha_lider(upd, ctx)
+    check("ficha CEDIS manual líder -> CONFIRMAR", state == H.FICHA_CONFIRMAR)
+    upd, m = query_update(user, "ficha:confirm")
+    state = await H.ficha_confirm_callback(upd, ctx)
+    check("ficha CEDIS manual termina", state == -1)
+    fichas = json.load(open(config.FICHAS_FILE))
+    check("ficha CEDIS manual guardada", len(fichas) == 3
+          and fichas[2]["punto"] == "Real del Sol"
+          and fichas[2]["hora"] == "9:30 a. m."
+          and fichas[2]["lider"] == "")
+
+    # 6d. Ficha PIASA: punto AutoZone y hora 9:00/10:00, como NIDEC.
+    bot.sent.clear()
+    upd, m = msg_update(user, "/ficha")
+    state = await H.ficha_start(upd, ctx)
+    for fn, text, expected in [
+        (H.ficha_nombre, "Carlos Pérez Soto", H.FICHA_EDAD),
+        (H.ficha_edad, "28", H.FICHA_TELEFONO),
+        (H.ficha_telefono, "8123456789", H.FICHA_COLONIA),
+    ]:
+        upd, m = msg_update(user, text)
+        state = await fn(upd, ctx)
+    upd, m = msg_update(user, "Apodaca Centro")
+    state = await H.ficha_colonia(upd, ctx)
+    upd, m = query_update(user, "ficha:empresa:PIASA")
+    state = await H.ficha_empresa_callback(upd, ctx)
+    check("ficha empresa PIASA -> PUESTO", state == H.FICHA_PUESTO)
+    check("ficha PIASA ofrece Ayudante General", any(
+        b.callback_data == "ficha:puesto:Ayudante General"
+        for row in m.markups[-1].inline_keyboard for b in row
+    ))
+    upd, m = query_update(user, "ficha:puesto:Ayudante General")
+    state = await H.ficha_puesto_callback(upd, ctx)
+    upd, m = msg_update(user, "04/12")
+    state = await H.ficha_fecha(upd, ctx)
+    check("ficha PIASA fecha -> HORA", state == H.FICHA_HORA)
+    upd, m = query_update(user, "ficha:hora:10:00")
+    state = await H.ficha_hora_callback(upd, ctx)
+    check("ficha PIASA hora -> PUNTO", state == H.FICHA_PUNTO)
+    upd, m = query_update(user, "ficha:punto:autozone")
+    state = await H.ficha_punto_callback(upd, ctx)
+    check("ficha PIASA punto -> LIDER", state == H.FICHA_LIDER)
+    upd, m = msg_update(user, "Nidia")
+    state = await H.ficha_lider(upd, ctx)
+    upd, m = query_update(user, "ficha:confirm")
+    state = await H.ficha_confirm_callback(upd, ctx)
+    check("ficha PIASA termina", state == -1)
+    fichas = json.load(open(config.FICHAS_FILE))
+    check("ficha PIASA guardada", len(fichas) == 4
+          and fichas[3]["empresa"] == "PIASA"
+          and fichas[3]["punto"] == "AutoZone del centro de Apodaca"
+          and fichas[3]["hora"] == "10:00 a. m.")
+
+    # 6e. Ficha CEDIS con punto lejano pero ruta diaria cercana:
+    # se muestran ambos datos (punto obligatorio + ruta + aviso).
+    bot.sent.clear()
+    upd, m = msg_update(user, "/ficha")
+    state = await H.ficha_start(upd, ctx)
+    for fn, text, expected in [
+        (H.ficha_nombre, "Luis Gómez Torres", H.FICHA_EDAD),
+        (H.ficha_edad, "24", H.FICHA_TELEFONO),
+        (H.ficha_telefono, "8111112222", H.FICHA_COLONIA),
+    ]:
+        upd, m = msg_update(user, text)
+        state = await fn(upd, ctx)
+    upd, m = msg_update(user, "Félix U. Gómez")
+    state = await H.ficha_colonia(upd, ctx)
+    upd, m = query_update(user, "ficha:empresa:CEDIS")
+    state = await H.ficha_empresa_callback(upd, ctx)
+    upd, m = query_update(user, "ficha:puesto:Picker")
+    state = await H.ficha_puesto_callback(upd, ctx)
+    upd, m = msg_update(user, "03/12")
+    state = await H.ficha_fecha(upd, ctx)
+    check("ficha Félix va a PUNTO", state == H.FICHA_PUNTO)
+    check("ficha Félix sugiere Pueblo Nuevo", any(
+        "Pueblo Nuevo (carnicería Méndez)" in r for r in m.replies
+    ))
+    check("ficha Félix trae ruta diaria 6:43", any(
+        "6:43" in r for r in m.replies
+    ))
+    check("ficha Félix trae aviso de punto lejano", any(
+        "lejos" in r and "16 km" in r for r in m.replies
+    ))
+    upd, m = query_update(user, "ficha:punto:confirm")
+    state = await H.ficha_punto_callback(upd, ctx)
+    check("ficha Félix punto confirmado -> LIDER", state == H.FICHA_LIDER)
+    upd, m = msg_update(user, "no")
+    state = await H.ficha_lider(upd, ctx)
+    upd, m = query_update(user, "ficha:confirm")
+    state = await H.ficha_confirm_callback(upd, ctx)
+    check("ficha Félix termina", state == -1)
+    fichas = json.load(open(config.FICHAS_FILE))
+    check("ficha Félix guardada con cita 5:50", len(fichas) == 5
+          and fichas[4]["punto"] == "Pueblo Nuevo (carnicería Méndez)"
+          and fichas[4]["hora"] == "5:50 a. m.")
 
     # 7. Grupo: mensaje sin mención se ignora; con mención responde
     gmsg = FakeMessage(text="hola a todos", chat=FakeChat("group"), from_user=user)
