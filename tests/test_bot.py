@@ -434,12 +434,312 @@ check("tiene dato PCN Juárez", tiene_dato_ruta("PCN", "¿hay ruta en Juárez pa
 check("sin dato: cuánto pagan NIDEC", not tiene_dato_ruta("NIDEC", "¿cuánto pagan en NIDEC?"))
 check("sin dato: colonia inventada CEDIS", not tiene_dato_ruta("CEDIS", "¿hay ruta en Colonia Inventada para CEDIS?"))
 
+# --- Memoria: dinero, avance, borrador (memory.py) ---
+import datetime as _dt  # noqa: E402
+from memory import (  # noqa: E402
+    draft_summary,
+    es_pregunta_avance,
+    estimate_money,
+    next_missing_field,
+    pcn_tier_rate,
+    texto_avance,
+    texto_dinero,
+    week_start,
+)
+
+check("PCN 0 fichas no paga", pcn_tier_rate(0) == 0)
+check("PCN 1-3 a $540", pcn_tier_rate(1) == 540 and pcn_tier_rate(3) == 540)
+check("PCN 4 a $600", pcn_tier_rate(4) == 600)
+check("PCN 5-6 a $720", pcn_tier_rate(5) == 720 and pcn_tier_rate(6) == 720)
+check("PCN 7+ a $840", pcn_tier_rate(7) == 840 and pcn_tier_rate(10) == 840)
+
+check(
+    "semana de martes 1 dic abre sábado 28 nov",
+    week_start(_dt.date(2026, 12, 1)) == _dt.date(2026, 11, 28),
+)
+check(
+    "semana de sábado es ese sábado",
+    week_start(_dt.date(2026, 11, 28)) == _dt.date(2026, 11, 28),
+)
+check(
+    "semana de domingo 29 nov abre 28 nov",
+    week_start(_dt.date(2026, 11, 29)) == _dt.date(2026, 11, 28),
+)
+check(
+    "semana de viernes 4 dic abre 28 nov",
+    week_start(_dt.date(2026, 12, 4)) == _dt.date(2026, 11, 28),
+)
+check(
+    "semana de sábado 5 dic abre 5 dic",
+    week_start(_dt.date(2026, 12, 5)) == _dt.date(2026, 12, 5),
+)
+
+
+def _ficha(empresa, enviado_en="2026-12-01T10:00:00"):
+    return {"empresa": empresa, "enviado_en": enviado_en}
+
+
+_est = estimate_money([_ficha("CEDIS Salinas"), _ficha("CEDIS Salinas")])
+check(
+    "2 CEDIS = $1,000",
+    _est["total"] == 1000
+    and _est["by_company"]["CEDIS Salinas"]["amount"] == 1000,
+)
+_est = estimate_money([_ficha("NIDEC")])
+check("1 NIDEC = $900", _est["total"] == 900)
+_est = estimate_money([_ficha("PIASA"), _ficha("PIASA")])
+check("2 PIASA = $1,000", _est["total"] == 1000)
+_est = estimate_money([_ficha("PCN"), _ficha("PCN"), _ficha("PCN")])
+check("3 PCN misma semana = 3x$540", _est["total"] == 1620)
+_est = estimate_money([_ficha("PCN") for _ in range(4)])
+check("4 PCN misma semana = 4x$600", _est["total"] == 2400)
+_est = estimate_money([_ficha("PCN") for _ in range(7)])
+check("7 PCN misma semana = 7x$840", _est["total"] == 5880)
+_est = estimate_money(
+    [_ficha("PCN", "2026-12-01T10:00:00") for _ in range(3)]
+    + [_ficha("PCN", "2026-12-08T10:00:00") for _ in range(4)]
+)
+check("PCN en 2 semanas: 3x540 + 4x600", _est["total"] == 1620 + 2400)
+check("PCN 2 semanas trae 2 semanas", len(_est["pcn_weeks"]) == 2)
+_est = estimate_money([])
+check("sin fichas = $0", _est["total"] == 0)
+_est = estimate_money([_ficha("CEDIS Salinas"), _ficha("NIDEC"), _ficha("PCN")])
+check("mixto suma por empresa", _est["total"] == 500 + 900 + 540)
+
+_dinero_2cedis = texto_dinero([_ficha("CEDIS Salinas"), _ficha("CEDIS Salinas")])
+check(
+    "texto dinero 2 CEDIS trae $1,000 y estimado",
+    "$1,000" in _dinero_2cedis and "Estimado" in _dinero_2cedis,
+)
+check("texto dinero sin fichas avisa", "Todavía no tienes fichas" in texto_dinero([]))
+check(
+    "texto avance paso 6 de 12",
+    "paso 6 de 12" in texto_avance("Mari", 5, False, []),
+)
+check(
+    "texto avance completa",
+    "completa" in texto_avance("Mari", 12, True, []),
+)
+check(
+    "texto avance sin empezar",
+    "todavía no empiezas" in texto_avance("Mari", 0, False, []),
+)
+check(
+    "texto avance con fichas trae estimado",
+    "Estimado" in texto_avance("Mari", 12, True, [_ficha("CEDIS Salinas")]),
+)
+check(
+    "texto avance sin fichas dice ninguna",
+    "ninguna todavía" in texto_avance("Mari", 0, False, []),
+)
+
+check("pregunta cuánto llevo ganado", es_pregunta_avance("¿Cuánto llevo ganado?"))
+check("pregunta cuántas fichas llevo", es_pregunta_avance("¿Cuántas fichas llevo?"))
+check("pregunta mis fichas", es_pregunta_avance("mis fichas"))
+check("pregunta mi avance", es_pregunta_avance("¿cómo va mi avance?"))
+check(
+    "pregunta cuánto pagan no es avance",
+    not es_pregunta_avance("¿Cuánto pagan en CEDIS?"),
+)
+check(
+    "pregunta ruta no es avance",
+    not es_pregunta_avance("¿Hay ruta en Apodaca para CEDIS?"),
+)
+
+check("borrador vacío pide nombre", next_missing_field({}) == "nombre")
+check(
+    "borrador nombre+edad pide teléfono",
+    next_missing_field({"nombre": "Ana", "edad": "20"}) == "telefono",
+)
+check(
+    "borrador completo no pide nada",
+    next_missing_field({
+        "nombre": "Ana", "edad": "20", "telefono": "8112345678",
+        "colonia": "X", "empresa": "PCN", "puesto": "Ayudante General",
+        "fecha": "02/12", "punto": "AutoZone del centro de Apodaca",
+        "hora": "9:00 a. m.", "lider": "Nidia",
+    }) is None,
+)
+check(
+    "borrador sin punto/hora pide punto_hora",
+    next_missing_field({
+        "nombre": "Ana", "edad": "20", "telefono": "8112345678",
+        "colonia": "X", "empresa": "PCN", "puesto": "Ayudante General",
+        "fecha": "02/12",
+    }) == "punto_hora",
+)
+check(
+    "borrador con punto sin hora pide punto_hora",
+    next_missing_field({
+        "nombre": "Ana", "edad": "20", "telefono": "8112345678",
+        "colonia": "X", "empresa": "PCN", "puesto": "Ayudante General",
+        "fecha": "02/12", "punto": "AutoZone del centro de Apodaca",
+    }) == "punto_hora",
+)
+check(
+    "resumen borrador lista datos dados",
+    "nombre del candidato (Ana)" in draft_summary({"nombre": "Ana", "edad": "20"})
+    and "edad (20)" in draft_summary({"nombre": "Ana", "edad": "20"}),
+)
+
+# --- Backend: JSON local por defecto + Supabase simulado + respaldo ---
+import tempfile  # noqa: E402
+
+import config as _config  # noqa: E402
+import store as _store  # noqa: E402
+
+for _var in ("SUPABASE_URL", "SUPABASE_SERVICE_KEY"):
+    os.environ.pop(_var, None)
+_store.reset_backend()
+check(
+    "sin variables de Supabase usa JSON local",
+    isinstance(_store.get_backend(), _store.LocalBackend),
+)
+check(
+    "supabase_config vacío sin variables",
+    _config.supabase_config() == ("", ""),
+)
+
+_TMP = tempfile.mkdtemp(prefix="bot-test-store-")
+_config.DATA_DIR = _TMP
+_config.REGISTERED_FILE = os.path.join(_TMP, "registered.json")
+_config.RECRUITERS_FILE = os.path.join(_TMP, "recruiters.json")
+_config.FICHAS_FILE = os.path.join(_TMP, "fichas.json")
+_config.DRAFTS_FILE = os.path.join(_TMP, "drafts.json")
+_store.reset_backend()
+_store.save_collection("registered", {"111": {"nombre": "Mari"}})
+check(
+    "JSON local guarda y carga registered",
+    _store.load_collection("registered") == {"111": {"nombre": "Mari"}},
+)
+_store.save_draft(111, {"nombre": "Ana", "edad": "20"})
+check(
+    "JSON local guarda borrador",
+    _store.load_draft(111) == {"nombre": "Ana", "edad": "20"},
+)
+_store.clear_draft(111)
+check("JSON local borra borrador", _store.load_draft(111) == {})
+_store.set_training_step(111, 5)
+check(
+    "JSON local guarda paso de capacitación",
+    _store.get_training_step(111) == 5,
+)
+
+import httpx as _httpx  # noqa: E402
+
+_calls = []
+
+
+def _mock_supabase(request):
+    _calls.append((request.method, str(request.url), request.content))
+    path = request.url.path
+    if request.method == "GET" and path == "/rest/v1/registered":
+        return _httpx.Response(200, json=[{
+            "user_id": "111", "nombre": "Mari", "username": "mari_rec",
+            "registrado_en": "2026-12-01",
+        }])
+    if request.method == "GET" and path == "/rest/v1/fichas":
+        return _httpx.Response(200, json=[{
+            "id": 1, "telegram_id": "111", "empresa": "CEDIS Salinas",
+            "nombre": "Ana",
+        }])
+    if request.method == "GET" and path == "/rest/v1/ficha_drafts":
+        return _httpx.Response(200, json=[{
+            "telegram_id": "111", "draft": {"nombre": "Ana"},
+        }])
+    if request.method in ("POST", "DELETE"):
+        return _httpx.Response(200, json=[])
+    return _httpx.Response(404, json={})
+
+
+_sb = _store.SupabaseBackend(
+    "https://test.supabase.co", "test-key",
+    client=_httpx.Client(transport=_httpx.MockTransport(_mock_supabase)),
+)
+_sb_default = _store.SupabaseBackend("https://test.supabase.co", "test-key")
+check(
+    "SupabaseBackend sin cliente no se rompe por el proxy del entorno",
+    _sb_default is not None,
+)
+check(
+    "Supabase carga registered como dict",
+    _sb.load("registered") == {"111": {
+        "nombre": "Mari", "username": "mari_rec",
+        "registrado_en": "2026-12-01",
+    }},
+)
+check(
+    "Supabase carga fichas sin id",
+    _sb.load("fichas") == [{"telegram_id": "111", "empresa": "CEDIS Salinas",
+                            "nombre": "Ana"}],
+)
+check(
+    "Supabase carga borradores",
+    _sb.load("drafts") == {"111": {"nombre": "Ana"}},
+)
+_calls.clear()
+_sb.save("drafts", {"111": {"nombre": "Ana", "edad": "20"}})
+check(
+    "Supabase guarda borrador con upsert",
+    any(m == "POST" and "/rest/v1/ficha_drafts" in u for m, u, _c in _calls),
+)
+_calls.clear()
+_sb.save("fichas", [{"telegram_id": "111", "empresa": "PCN"}])
+check(
+    "Supabase guarda fichas borrando e insertando",
+    any(m == "DELETE" and "/rest/v1/fichas" in u for m, u, _c in _calls)
+    and any(m == "POST" and "/rest/v1/fichas" in u for m, u, _c in _calls),
+)
+
+
+class _FailingBackend:
+    def load(self, name):
+        raise _httpx.ConnectError(
+            "sin red", request=_httpx.Request("GET", "https://x")
+        )
+
+    def save(self, name, data):
+        raise _httpx.ConnectError(
+            "sin red", request=_httpx.Request("GET", "https://x")
+        )
+
+
+_store.save_collection(
+    "fichas", [{"empresa": "PCN"}], backend=_store.LocalBackend()
+)
+check(
+    "respaldo: si Supabase falla, carga del JSON local",
+    _store.load_collection("fichas", [], backend=_FailingBackend())
+    == [{"empresa": "PCN"}],
+)
+
 # routes.py y bot.py (archivos nuevos/cambiados) sin lo prohibido.
-for _f in ["routes.py", "bot.py"]:
+for _f in ["routes.py", "bot.py", "memory.py", "store.py"]:
     with open(os.path.join(BASE, _f), encoding="utf-8") as _fh:
         _src = _fh.read()
     check(f"{_f} sin orlando", "orlando" not in _src.lower())
     check(f"{_f} sin 1500", "1500" not in _src and "$1,500" not in _src)
+
+with open(os.path.join(BASE, "supabase_schema.sql"), encoding="utf-8") as _fh:
+    _sql = _fh.read()
+check("supabase_schema.sql sin orlando", "orlando" not in _sql.lower())
+check("supabase_schema.sql sin 1500", "1500" not in _sql and "$1,500" not in _sql)
+check(
+    "supabase_schema.sql trae 4 tablas",
+    all(
+        t in _sql
+        for t in [
+            "create table if not exists registered",
+            "create table if not exists recruiters",
+            "create table if not exists fichas",
+            "create table if not exists ficha_drafts",
+        ]
+    ),
+)
+check(
+    "supabase_schema.sql trae training_step",
+    "training_step" in _sql,
+)
 
 print()
 if FAILURES:

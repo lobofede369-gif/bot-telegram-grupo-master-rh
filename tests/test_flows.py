@@ -18,6 +18,7 @@ config.DATA_DIR = TMP
 config.REGISTERED_FILE = os.path.join(TMP, "registered.json")
 config.RECRUITERS_FILE = os.path.join(TMP, "recruiters.json")
 config.FICHAS_FILE = os.path.join(TMP, "fichas.json")
+config.DRAFTS_FILE = os.path.join(TMP, "drafts.json")
 config.SANTIAGO_TELEGRAM_ID = 999
 config.FABLEAI_API_KEY = "test"
 
@@ -181,6 +182,11 @@ async def main():
     upd, m = query_update(user, "train:next:2")
     await H.train_callback(upd, ctx)
     check("capacitación avanza al paso 3", any("Publica de forma inteligente" in e for e in m.edits))
+    # 5a. Capacitación retoma donde iba (memoria de largo plazo).
+    upd, m = msg_update(user, "/capacitacion")
+    await H.cmd_capacitacion(upd, ctx)
+    check("capacitación retoma en paso 3", any("Vas en el paso 3 de 12" in r for r in m.replies))
+    check("capacitación retoma el texto del paso 3", any("Publica de forma inteligente" in r for r in m.replies))
     upd, m = query_update(user, "train:next:11")
     await H.train_callback(upd, ctx)
     check("capacitación paso 12 trae pago domingo", any("domingo" in e.lower() for e in m.edits))
@@ -190,6 +196,11 @@ async def main():
     await H.train_callback(upd, ctx)
     recs = json.load(open(config.RECRUITERS_FILE))
     check("capacitación marcada completa", recs["111"].get("capacitacion") == "completa")
+    # 5a2. Terminada la capacitación, /capacitacion la repasa desde el inicio.
+    upd, m = msg_update(user, "/capacitacion")
+    await H.cmd_capacitacion(upd, ctx)
+    check("capacitación terminada avisa y repasa", any("Ya terminaste la capacitación" in r for r in m.replies))
+    check("capacitación terminada vuelve al paso 1", any("Haz tus publicaciones" in r for r in m.replies))
 
     # 5b. Vacantes: menú con botón y una página por empresa
     kb = H.main_menu_keyboard()
@@ -459,6 +470,109 @@ async def main():
           and fichas[4]["punto"] == "Pueblo Nuevo (carnicería Méndez)"
           and fichas[4]["hora"] == "5:50 a. m.")
 
+    # 6f. Borrador de ficha: se guarda tras cada dato y /ficha retoma
+    # donde iba sin volver a pedir los datos ya dados. /cancelar borra
+    # el borrador.
+    async def _preguntar(texto):
+        _upd, _m = msg_update(user, texto)
+        await H.qa_text(_upd, FakeContext(bot))
+        return _m.replies
+
+    bot.sent.clear()
+    upd, m = msg_update(user, "/ficha")
+    state = await H.ficha_start(upd, ctx)
+    check("ficha borrador inicia en NOMBRE", state == H.FICHA_NOMBRE)
+    upd, m = msg_update(user, "Pedro Ruiz Sánchez")
+    state = await H.ficha_nombre(upd, ctx)
+    check("ficha borrador avanza a EDAD", state == H.FICHA_EDAD)
+    _drafts = json.load(open(config.DRAFTS_FILE))
+    check("borrador guardado tras el nombre",
+          _drafts.get("111", {}).get("nombre") == "Pedro Ruiz Sánchez")
+    upd, m = msg_update(user, "/cancelar")
+    await H.cmd_cancelar(upd, ctx)
+    _drafts = json.load(open(config.DRAFTS_FILE))
+    check("cancelar borra el borrador", "111" not in _drafts)
+    check("cancelar avisa", any("Cancelado" in r for r in m.replies))
+
+    # Retomar a medias: nombre + edad, se corta, /ficha de nuevo.
+    upd, m = msg_update(user, "/ficha")
+    state = await H.ficha_start(upd, ctx)
+    check("ficha retomar inicia en NOMBRE", state == H.FICHA_NOMBRE)
+    upd, m = msg_update(user, "Rosa Díaz Méndez")
+    state = await H.ficha_nombre(upd, ctx)
+    upd, m = msg_update(user, "22")
+    state = await H.ficha_edad(upd, ctx)
+    check("ficha retomar avanza a TELÉFONO", state == H.FICHA_TELEFONO)
+    upd, m = msg_update(user, "/ficha")
+    state = await H.ficha_start(upd, ctx)
+    check("ficha retoma sin pedir nombre ni edad", state == H.FICHA_TELEFONO)
+    check("ficha retoma dice qué ya tiene", any(
+        "Seguimos donde ibas" in r and "Rosa Díaz Méndez" in r for r in m.replies
+    ))
+    check("ficha retoma pide el teléfono", any(
+        "3 de 10" in r for r in m.replies
+    ))
+    upd, m = msg_update(user, "8111223344")
+    state = await H.ficha_telefono(upd, ctx)
+    check("ficha retomada avanza a COLONIA", state == H.FICHA_COLONIA)
+    upd, m = msg_update(user, "Privadas de Santa Clara")
+    state = await H.ficha_colonia(upd, ctx)
+    check("ficha retomada colonia -> EMPRESA", state == H.FICHA_EMPRESA)
+    upd, m = query_update(user, "ficha:empresa:CEDIS")
+    state = await H.ficha_empresa_callback(upd, ctx)
+    upd, m = query_update(user, "ficha:puesto:Picker")
+    state = await H.ficha_puesto_callback(upd, ctx)
+    upd, m = msg_update(user, "05/12")
+    state = await H.ficha_fecha(upd, ctx)
+    check("ficha retomada fecha -> PUNTO", state == H.FICHA_PUNTO)
+    check("ficha retomada sugiere Santa Clara 6:40", any(
+        "Santa Clara (puente)" in r and "6:40" in r for r in m.replies
+    ))
+    upd, m = query_update(user, "ficha:punto:confirm")
+    state = await H.ficha_punto_callback(upd, ctx)
+    upd, m = msg_update(user, "no")
+    state = await H.ficha_lider(upd, ctx)
+    check("ficha retomada líder -> CONFIRMAR", state == H.FICHA_CONFIRMAR)
+    upd, m = query_update(user, "ficha:confirm")
+    state = await H.ficha_confirm_callback(upd, ctx)
+    check("ficha retomada termina", state == -1)
+    check("ficha retomada avisa que quedó en historial", any(
+        "La guardé en tu historial" in e for e in m.edits
+    ))
+    fichas = json.load(open(config.FICHAS_FILE))
+    check("ficha retomada guardada (6 fichas)", len(fichas) == 6
+          and fichas[5]["nombre"] == "Rosa Díaz Méndez"
+          and fichas[5]["empresa"] == "CEDIS Salinas"
+          and fichas[5]["punto"] == "Santa Clara (puente)"
+          and fichas[5]["hora"] == "6:40 a. m.")
+    _drafts = json.load(open(config.DRAFTS_FILE))
+    check("ficha enviada borra el borrador", "111" not in _drafts)
+
+    # 6g. /avance y "¿cuánto llevo ganado?": capacitación completa,
+    # 6 fichas (PCN 1, CEDIS 4, PIASA 1) = $540 + $2,000 + $500.
+    upd, m = msg_update(user, "/avance")
+    await H.cmd_avance(upd, ctx)
+    check("avance muestra capacitación completa", any(
+        "Capacitación completa" in r for r in m.replies
+    ))
+    check("avance muestra 6 fichas", any(
+        "Fichas enviadas: 6" in r for r in m.replies
+    ))
+    check("avance trae estimado $3,040", any(
+        "$3,040" in r for r in m.replies
+    ))
+    upd, m = query_update(user, "menu:avance")
+    await H.menu_callback(upd, ctx)
+    check("botón Mi avance abre el avance", any(
+        "Capacitación completa" in e for e in m.edits
+    ))
+    _r = await _preguntar("¿Cuánto llevo ganado?")
+    check("cuánto llevo ganado trae $3,040 y estimado", any(
+        "$3,040" in r and "Estimado" in r for r in _r
+    ))
+    _r = await _preguntar("¿Cuántas fichas llevo?")
+    check("cuántas fichas llevo trae 6", any("6 ficha(s)" in r for r in _r))
+
     # 7. Grupo: mensaje sin mención se ignora; con mención responde
     gmsg = FakeMessage(text="hola a todos", chat=FakeChat("group"), from_user=user)
     gmsg.reply_text = None  # si el handler responde, fallará
@@ -488,11 +602,6 @@ async def main():
     # 9. Preguntas de rutas: el bot contesta con los datos verificados
     # del croquis, sin pasar por la IA; lo no verificado se deriva a
     # Santiago. Contexto fresco por pregunta (el Q&A tiene 5 s de pausa).
-    async def _preguntar(texto):
-        _upd, _m = msg_update(user, texto)
-        await H.qa_text(_upd, FakeContext(bot))
-        return _m.replies
-
     _r = await _preguntar("¿Tenemos ruta en Apodaca para CEDIS?")
     check("ruta CEDIS Apodaca trae parada y hora", any("7:30" in r for r in _r))
     check("ruta CEDIS Apodaca trae punto Pueblo Nuevo 5:50", any("Pueblo Nuevo" in r and "5:50" in r for r in _r))
