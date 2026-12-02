@@ -1208,6 +1208,131 @@ async def main():
         H.ai.ask = _orig_ask
         await _app.shutdown()
 
+    # ------------------------------------------------------------------
+    # 13. Los dos avisos (uso independiente, sin grupo).
+    # ------------------------------------------------------------------
+    from store import get_meta as _get_meta  # noqa: E402
+    from store import set_meta as _set_meta  # noqa: E402
+
+    _TZ = _ZoneInfo("America/Mexico_City")
+    _hoy13 = _dt.datetime.now(_TZ).date()
+
+    def _cdmx13(hora, minuto=0):
+        return _dt.datetime.combine(_hoy13, _dt.time(hora, minuto), tzinfo=_TZ)
+
+    # 13a. Aviso a Santiago cuando un reclutador termina la capacitación.
+    _reg13 = _load_coll("registered", {})
+    _reg13["555"] = {"nombre": "Test3", "username": "test3"}
+    _save_coll2("registered", _reg13)
+    _u555 = FakeUser(555, "Test3", "test3")
+    bot.sent.clear()
+    upd, m = msg_update(_u555, "/capacitacion")
+    await H.cmd_capacitacion(upd, ctx)
+    upd, m = query_update(_u555, "train:next:11")
+    await H.train_callback(upd, ctx)
+    upd, m = query_update(_u555, "train:done")
+    await H.train_callback(upd, ctx)
+    check("aviso fin capacitación llega a Santiago una vez", sum(
+        1 for c, t in bot.sent
+        if c == 999 and "Test3" in t and "terminó la capacitación" in t
+    ) == 1)
+    check("aviso fin capacitación no quita el mensaje al reclutador", any(
+        "Terminaste la capacitación" in e for e in m.edits
+    ))
+    bot.sent.clear()
+    upd, m = query_update(_u555, "train:done")
+    await H.train_callback(upd, ctx)
+    check("aviso fin capacitación no se repite al re-pulsar Terminé", not any(
+        c == 999 and "terminó la capacitación" in t for c, t in bot.sent
+    ))
+
+    # 13b. Recordatorio de ficha a medias (5 h sí, 1 h no, una sola vez).
+    _ahora_1400 = _cdmx13(14, 0)
+    _hace_5h = (_ahora_1400 - _dt.timedelta(hours=5)).astimezone(_dt.timezone.utc).isoformat()
+    _hace_1h = (_ahora_1400 - _dt.timedelta(hours=1)).astimezone(_dt.timezone.utc).isoformat()
+    save_json(config.DRAFTS_FILE, {
+        "666": {"nombre": "Rosa Díaz Méndez", "edad": "22", "telefono": "8112345678"},
+        "777": {"nombre": "Luis Pérez", "edad": "25"},
+    })
+    _save_coll("meta", {})
+    _set_meta("ficha_actualizada_666", _hace_5h)
+    _set_meta("ficha_actualizada_777", _hace_1h)
+    bot.sent.clear()
+    _n = await H.maybe_send_ficha_reminders(bot, _ahora_1400)
+    check("recordatorio ficha 5h se manda una vez", _n == 1 and len(bot.sent) == 1)
+    check("recordatorio ficha va al reclutador en privado", bot.sent[0][0] == 666)
+    check("recordatorio ficha trae el nombre del candidato", "Rosa Díaz Méndez" in bot.sent[0][1])
+    check("recordatorio ficha dice cómo seguir", "Nueva ficha" in bot.sent[0][1])
+    check("recordatorio ficha 1h no se manda", not any(c == 777 for c, _ in bot.sent))
+    bot.sent.clear()
+    _n = await H.maybe_send_ficha_reminders(bot, _ahora_1400)
+    check("recordatorio ficha no se repite para el mismo borrador", _n == 0 and bot.sent == [])
+
+    # 13c. Al tocar el borrador, la marca cambia y se puede recordar de nuevo.
+    _hace_5h_nueva = (_ahora_1400 - _dt.timedelta(hours=5, minutes=1)).astimezone(_dt.timezone.utc).isoformat()
+    _set_meta("ficha_actualizada_666", _hace_5h_nueva)
+    bot.sent.clear()
+    _n = await H.maybe_send_ficha_reminders(bot, _ahora_1400)
+    check("recordatorio ficha se rearma al actualizar el borrador", _n == 1 and bot.sent[0][0] == 666)
+
+    # 13d. Fuera de horario (22:00 y 07:00) no se manda nada.
+    save_json(config.DRAFTS_FILE, {
+        "888": {"nombre": "Ana Torres", "edad": "30"},
+    })
+    _set_meta("ficha_actualizada_888", _hace_5h)
+    bot.sent.clear()
+    _n = await H.maybe_send_ficha_reminders(bot, _cdmx13(22, 0))
+    check("recordatorio ficha 22:00 no se manda", _n == 0 and bot.sent == [])
+    _n = await H.maybe_send_ficha_reminders(bot, _cdmx13(7, 0))
+    check("recordatorio ficha 07:00 no se manda", _n == 0 and bot.sent == [])
+
+    # 13e. Borrador enviado/cancelado (ya no existe) no se recuerda.
+    save_json(config.DRAFTS_FILE, {})
+    bot.sent.clear()
+    _n = await H.maybe_send_ficha_reminders(bot, _ahora_1400)
+    check("recordatorio ficha sin borrador no se manda", _n == 0 and bot.sent == [])
+
+    # 13f. Si el envío falla, no se rompe nada y no se marca recordado.
+    save_json(config.DRAFTS_FILE, {
+        "666": {"nombre": "Rosa Díaz Méndez", "edad": "22"},
+    })
+    _save_coll("meta", {})
+    _set_meta("ficha_actualizada_666", _hace_5h)
+
+    class _RaisingBot2:
+        async def send_message(self, *a, **k):
+            raise RuntimeError("Telegram caído (simulado)")
+
+    check(
+        "recordatorio ficha con envío fallido devuelve 0",
+        await H.maybe_send_ficha_reminders(_RaisingBot2(), _ahora_1400) == 0,
+    )
+    check(
+        "recordatorio ficha fallido no marca recordado",
+        _get_meta("ficha_recordatorio_666") is None,
+    )
+
+    # 13g. /health sigue 200 aunque fallen los recordatorios.
+    _orig_rem = bot_mod.maybe_send_ficha_reminders
+
+    async def _raising_rem(bot):
+        raise RuntimeError("falla simulada en recordatorios")
+
+    bot_mod.maybe_send_ficha_reminders = _raising_rem
+    _fake3 = _FakeApp()
+    _web_app3 = bot_mod.make_web_app(_fake3)
+    _client3 = TestClient(TestServer(_web_app3))
+    await _client3.start_server()
+    try:
+        _resp = await _client3.get("/health")
+        check(
+            "/health sigue 200 aunque fallen los recordatorios",
+            _resp.status == 200 and (await _resp.text()) == "ok",
+        )
+    finally:
+        bot_mod.maybe_send_ficha_reminders = _orig_rem
+        await _client3.close()
+
     print()
     if FAILURES:
         print(f"{len(FAILURES)} FALLAS: {FAILURES}")
