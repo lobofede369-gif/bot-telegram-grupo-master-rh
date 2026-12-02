@@ -1,0 +1,265 @@
+"""Simulación offline de los flujos (sin Telegram ni claves):
+    python tests/test_flows.py
+Maneja los handlers reales con objetos falsos y verifica que el registro,
+la capacitación y la ficha funcionan de punta a punta.
+"""
+import asyncio
+import json
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import config  # noqa: E402
+
+TMP = tempfile.mkdtemp(prefix="bot-test-")
+config.DATA_DIR = TMP
+config.REGISTERED_FILE = os.path.join(TMP, "registered.json")
+config.RECRUITERS_FILE = os.path.join(TMP, "recruiters.json")
+config.FICHAS_FILE = os.path.join(TMP, "fichas.json")
+config.SANTIAGO_TELEGRAM_ID = 999
+config.FABLEAI_API_KEY = "test"
+
+import handlers as H  # noqa: E402
+from store import save_json  # noqa: E402
+
+FAILURES = []
+
+
+def check(name, cond):
+    print(("PASS " if cond else "FAIL ") + name)
+    if not cond:
+        FAILURES.append(name)
+
+
+# --- Objetos falsos ---
+class FakeUser:
+    def __init__(self, uid, first_name="Test", username="testuser"):
+        self.id = uid
+        self.first_name = first_name
+        self.username = username
+
+
+class FakeChat:
+    def __init__(self, ctype="private"):
+        self.type = ctype
+
+
+class FakeMessage:
+    def __init__(self, text="", chat=None, from_user=None):
+        self.text = text
+        self.chat = chat or FakeChat()
+        self.from_user = from_user
+        self.reply_to_message = None
+        self.replies = []
+        self.edits = []
+
+    async def reply_text(self, text, **kwargs):
+        self.replies.append(text)
+        return self
+
+    async def edit_message_text(self, text, **kwargs):
+        self.edits.append(text)
+        return self
+
+    async def reply_chat_action(self, *a, **k):
+        return None
+
+
+class FakeQuery:
+    def __init__(self, data, message, from_user):
+        self.data = data
+        self.message = message
+        self.from_user = from_user
+
+    async def answer(self):
+        return None
+
+    async def edit_message_text(self, text, **kwargs):
+        self.message.edits.append(text)
+        return self.message
+
+
+class FakeBot:
+    def __init__(self):
+        self.sent = []
+        self.username = "testbot"
+        self.id = 12345
+
+    async def send_message(self, chat_id, text, **kwargs):
+        self.sent.append((chat_id, text))
+        return None
+
+
+class FakeUpdate:
+    def __init__(self, user, message=None, query=None):
+        self.effective_user = user
+        self.message = message
+        self.callback_query = query
+        self.effective_chat = (message or query.message).chat if (message or query) else FakeChat()
+        self.effective_message = message or (query.message if query else None)
+
+
+class FakeContext:
+    def __init__(self, bot):
+        self.bot = bot
+        self.user_data = {}
+        self.args = []
+
+
+def msg_update(user, text, chat_type="private"):
+    m = FakeMessage(text=text, chat=FakeChat(chat_type), from_user=user)
+    return FakeUpdate(user, message=m), m
+
+
+def query_update(user, data, message=None):
+    m = message or FakeMessage(chat=FakeChat(), from_user=user)
+    q = FakeQuery(data, m, user)
+    return FakeUpdate(user, query=q), m
+
+
+async def main():
+    bot = FakeBot()
+    ctx = FakeContext(bot)
+    user = FakeUser(111, "Mari", "mari_rec")
+    stranger = FakeUser(222, "Extraño", "stranger")
+
+    save_json(config.REGISTERED_FILE, {"111": {"nombre": "", "username": "mari_rec"}})
+
+    # 1. /start de desconocido -> no registrado
+    upd, m = msg_update(stranger, "/start")
+    await H.cmd_start(upd, ctx)
+    check("desconocido recibe no-registrado", any("solo para el equipo" in r for r in m.replies))
+
+    # 2. /start de registrado -> menú
+    upd, m = msg_update(user, "/start")
+    await H.cmd_start(upd, ctx)
+    check("registrado recibe menú", any("¿Qué necesitas?" in r for r in m.replies))
+
+    # 3. /miid
+    upd, m = msg_update(user, "/miid")
+    await H.cmd_miid(upd, ctx)
+    check("/miid muestra el id", any("111" in r for r in m.replies))
+
+    # 4. Registro completo
+    upd, m = msg_update(user, "/registrarme")
+    state = await H.reg_start(upd, ctx)
+    check("registro inicia en NOMBRE", state == H.REG_NOMBRE)
+    upd, m = msg_update(user, "Maribel Guerrero Reyes")
+    state = await H.reg_nombre(upd, ctx)
+    check("registro avanza a CUENTA", state == H.REG_CUENTA)
+    upd, m = msg_update(user, "1234")
+    state = await H.reg_cuenta(upd, ctx)
+    check("cuenta corta se rechaza", state == H.REG_CUENTA)
+    upd, m = msg_update(user, "012180012345678901")
+    state = await H.reg_cuenta(upd, ctx)
+    check("CLABE válida avanza a CIUDAD", state == H.REG_CIUDAD)
+    upd, m = msg_update(user, "Apodaca")
+    state = await H.reg_ciudad(upd, ctx)
+    check("registro llega a CONFIRMAR", state == H.REG_CONFIRMAR)
+    check("resumen muestra datos", any("Maribel Guerrero Reyes" in r for r in m.replies))
+    upd, m = query_update(user, "reg:confirm")
+    state = await H.reg_confirm_callback(upd, ctx)
+    check("registro termina", state == -1)
+    recs = json.load(open(config.RECRUITERS_FILE))
+    check("reclutador guardado", recs["111"]["ciudad"] == "Apodaca")
+    check("Santiago avisado del registro", any(
+        c == 999 and "Maribel Guerrero Reyes" in t for c, t in bot.sent
+    ))
+
+    # 5. Capacitación: paso 1 trae comisiones del reclutador
+    upd, m = msg_update(user, "/capacitacion")
+    await H.cmd_capacitacion(upd, ctx)
+    check("capacitación paso 1 trae $540", any("$540" in r for r in m.replies))
+    check("capacitación paso 1 sin $1,500", all("$1,500" not in r for r in m.replies))
+    upd, m = query_update(user, "train:next:2")
+    await H.train_callback(upd, ctx)
+    check("capacitación avanza al paso 3 (NIDEC)", any("NIDEC" in e for e in m.edits))
+    check("NIDEC marca experiencia sin confirmar", any("SIN CONFIRMAR" in e for e in m.edits))
+    upd, m = query_update(user, "train:done")
+    await H.train_callback(upd, ctx)
+    recs = json.load(open(config.RECRUITERS_FILE))
+    check("capacitación marcada completa", recs["111"].get("capacitacion") == "completa")
+
+    # 6. Ficha completa de punta a punta
+    bot.sent.clear()
+    upd, m = msg_update(user, "/ficha")
+    state = await H.ficha_start(upd, ctx)
+    check("ficha inicia en NOMBRE", state == H.FICHA_NOMBRE)
+    steps = [
+        (H.ficha_nombre, "Jesús Emmanuel Medina Rodríguez", H.FICHA_EDAD),
+        (H.ficha_edad, "20", H.FICHA_TELEFONO),
+        (H.ficha_telefono, "8116977931", H.FICHA_COLONIA),
+        (H.ficha_colonia, "Privadas de Santa Clara", H.FICHA_EMPRESA),
+    ]
+    for fn, text, expected in steps:
+        upd, m = msg_update(user, text)
+        state = await fn(upd, ctx)
+        check(f"ficha avanza tras {fn.__name__}", state == expected)
+    upd, m = query_update(user, "ficha:empresa:PCN")
+    state = await H.ficha_empresa_callback(upd, ctx)
+    check("ficha empresa PCN -> PUESTO", state == H.FICHA_PUESTO)
+    upd, m = query_update(user, "ficha:puesto:Ayudante General")
+    state = await H.ficha_puesto_callback(upd, ctx)
+    check("ficha puesto -> FECHA", state == H.FICHA_FECHA)
+    upd, m = msg_update(user, "mañana")
+    state = await H.ficha_fecha(upd, ctx)
+    check("fecha inválida se rechaza", state == H.FICHA_FECHA)
+    upd, m = msg_update(user, "02/12")
+    state = await H.ficha_fecha(upd, ctx)
+    check("fecha válida -> HORA", state == H.FICHA_HORA)
+    upd, m = query_update(user, "ficha:hora:9:00")
+    state = await H.ficha_hora_callback(upd, ctx)
+    check("ficha hora -> PUNTO", state == H.FICHA_PUNTO)
+    upd, m = query_update(user, "ficha:punto:autozone")
+    state = await H.ficha_punto_callback(upd, ctx)
+    check("ficha punto -> LIDER", state == H.FICHA_LIDER)
+    upd, m = msg_update(user, "Nidia")
+    state = await H.ficha_lider(upd, ctx)
+    check("ficha líder -> CONFIRMAR", state == H.FICHA_CONFIRMAR)
+    check("resumen ficha trae datos", any("Jesús Emmanuel" in r for r in m.replies))
+    upd, m = query_update(user, "ficha:confirm")
+    state = await H.ficha_confirm_callback(upd, ctx)
+    check("ficha termina", state == -1)
+    fichas = json.load(open(config.FICHAS_FILE))
+    check("ficha guardada", len(fichas) == 1 and fichas[0]["empresa"] == "PCN")
+    check("ficha enviada a Santiago", any(
+        c == 999 and "FICHA" in t and "Jesús Emmanuel" in t for c, t in bot.sent
+    ))
+
+    # 7. Grupo: mensaje sin mención se ignora; con mención responde
+    gmsg = FakeMessage(text="hola a todos", chat=FakeChat("group"), from_user=user)
+    gmsg.reply_text = None  # si el handler responde, fallará
+    upd = FakeUpdate(user, message=gmsg)
+    try:
+        await H.group_message(upd, ctx)
+        check("grupo sin mención se ignora", True)
+    except Exception:
+        check("grupo sin mención se ignora", False)
+    gmsg2 = FakeMessage(text="hola @testbot qué hay", chat=FakeChat("group"), from_user=user)
+    upd = FakeUpdate(user, message=gmsg2)
+    await H.group_message(upd, ctx)
+    check("grupo con mención responde", len(gmsg2.replies) == 1)
+
+    # 8. /registrar solo Santiago
+    upd, m = msg_update(user, "/registrar 333 Juan")
+    ctx.args = ["333", "Juan"]
+    await H.cmd_registrar(upd, ctx)
+    check("no-Santiago no puede registrar", any("solo para Santiago" in r for r in m.replies))
+    santiago = FakeUser(999, "Santiago", "santiago")
+    upd, m = msg_update(santiago, "/registrar 333 Juan")
+    ctx.args = ["333", "Juan"]
+    await H.cmd_registrar(upd, ctx)
+    reg = json.load(open(config.REGISTERED_FILE))
+    check("Santiago registra nuevo id", "333" in reg)
+
+    print()
+    if FAILURES:
+        print(f"{len(FAILURES)} FALLAS: {FAILURES}")
+        sys.exit(1)
+    print("Todos los tests de flujo pasaron.")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
