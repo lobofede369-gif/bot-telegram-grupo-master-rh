@@ -30,6 +30,7 @@ import ai
 import config
 import routes
 from memory import (
+    count_draft_fields,
     draft_summary,
     es_pregunta_avance,
     next_missing_field,
@@ -124,9 +125,13 @@ def is_allowed(user_id: int) -> bool:
 
 def recruiter_name(user_id: int) -> str:
     recs = load_recruiters()
-    rec = recs.get(str(user_id))
-    if rec:
-        return rec.get("nombre", "")
+    rec = recs.get(str(user_id)) or {}
+    nombre = str(rec.get("nombre") or "").strip()
+    if nombre:
+        return nombre
+    # El registro de capacitación puede existir sin nombre (el paso se
+    # guarda antes de completar el registro): en ese caso el nombre
+    # de la allowlist es el válido.
     reg = load_registered().get(str(user_id), {})
     return reg.get("nombre", "")
 
@@ -481,6 +486,30 @@ async def cmd_resumen(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     await update.message.reply_text(build_resumen_text())
 
 
+async def _avisar_fin_capacitacion(context, user_id: int) -> bool:
+    """Avisa a Santiago (en privado) que un reclutador terminó la
+    capacitación. Devuelve True si se mandó. La marca en meta se pone
+    solo tras mandar bien: si el envío falla, la próxima vez que el
+    reclutador pulse 'Terminé' se reintenta. Nunca levanta
+    excepciones."""
+    if config.SANTIAGO_TELEGRAM_ID is None or is_santiago(user_id):
+        return False
+    try:
+        nombre = recruiter_name(user_id) or "Un reclutador"
+        await context.bot.send_message(
+            chat_id=config.SANTIAGO_TELEGRAM_ID,
+            text=f"🎓 {nombre} terminó la capacitación.",
+        )
+        set_meta(
+            f"aviso_capacitacion_{user_id}",
+            datetime.date.today().isoformat(),
+        )
+        return True
+    except Exception:
+        logger.warning("No se pudo avisar fin de capacitación.", exc_info=True)
+        return False
+
+
 async def maybe_send_nightly_resumen(bot, now=None) -> bool:
     """Envía el resumen nocturno a Santiago si toca y aún no se mandó
     hoy. El ping de /health de UptimeRobot (cada 5 min) es el reloj:
@@ -512,6 +541,97 @@ async def maybe_send_nightly_resumen(bot, now=None) -> bool:
     except Exception:
         logger.warning("No se pudo mandar el resumen nocturno.", exc_info=True)
         return False
+
+
+# Recordatorio de ficha a medias: solo si el borrador lleva 4+ horas
+# sin tocarse, solo entre 08:00 y 21:00 (CDMX), una sola vez por
+# versión del borrador.
+FICHA_REMINDER_HOURS = 4
+FICHA_REMINDER_START_HOUR = 8
+FICHA_REMINDER_END_HOUR = 21
+
+
+def _ficha_reminder_text(draft: dict) -> str:
+    nombre = str((draft or {}).get("nombre") or "").strip()
+    if nombre:
+        return (
+            f"Te quedó una ficha a medias de {nombre} — ¿la terminamos? "
+            "Toca 📋 Nueva ficha para seguir donde ibas."
+        )
+    return (
+        "Te quedó una ficha a medias — ¿la terminamos? "
+        "Toca 📋 Nueva ficha para seguir donde ibas."
+    )
+
+
+async def maybe_send_ficha_reminders(bot, now=None) -> int:
+    """Recuerda en privado a cada reclutador con un borrador de ficha
+    parado 4+ horas. El ping de /health de UptimeRobot (cada 5 min)
+    es el reloj, igual que el resumen nocturno. Solo entre 08:00 y
+    21:00 (CDMX) y una vez por versión del borrador: la marca es la
+    hora de la última actualización (meta ficha_actualizada_<id>), así
+    que si el reclutador toca el borrador la marca cambia y se puede
+    volver a recordar; si la ficha se envió, se canceló o se reinició
+    ya no hay borrador y no se recuerda. Devuelve cuántos recordatorios
+    se mandaron. Nunca levanta excepciones: /health no debe fallar
+    por esto."""
+    try:
+        if bot is None:
+            return 0
+        tz = ZoneInfo("America/Mexico_City")
+        if now is None:
+            now = datetime.datetime.now(tz)
+        elif now.tzinfo is None:
+            now = now.replace(tzinfo=tz)
+        now = now.astimezone(tz)
+        if now.hour < FICHA_REMINDER_START_HOUR or now.hour >= FICHA_REMINDER_END_HOUR:
+            return 0
+        drafts = load_collection("drafts", {})
+        enviados = 0
+        for uid_str, draft in (drafts or {}).items():
+            try:
+                if not draft or count_draft_fields(draft) == 0:
+                    continue
+                try:
+                    uid = int(uid_str)
+                except (TypeError, ValueError):
+                    continue
+                actualizada = get_meta(f"ficha_actualizada_{uid}")
+                if actualizada is None:
+                    # Borrador de antes de este cambio (sin marca de
+                    # hora): le pongo la hora actual como base y se
+                    # podrá recordar en 4 horas.
+                    set_meta(
+                        f"ficha_actualizada_{uid}",
+                        now.astimezone(datetime.timezone.utc).isoformat(),
+                    )
+                    continue
+                try:
+                    ultima = datetime.datetime.fromisoformat(actualizada)
+                except ValueError:
+                    continue
+                if ultima.tzinfo is None:
+                    ultima = ultima.replace(tzinfo=datetime.timezone.utc)
+                if (now - ultima) < datetime.timedelta(hours=FICHA_REMINDER_HOURS):
+                    continue
+                if get_meta(f"ficha_recordatorio_{uid}") == actualizada:
+                    continue
+                await bot.send_message(
+                    chat_id=uid, text=_ficha_reminder_text(draft)
+                )
+                set_meta(f"ficha_recordatorio_{uid}", actualizada)
+                enviados += 1
+                logger.info("Recordatorio de ficha a medias enviado a %s.", uid)
+            except Exception:
+                logger.warning(
+                    "Recordatorio de ficha falló para %s.", uid_str, exc_info=True
+                )
+        return enviados
+    except Exception:
+        logger.warning(
+            "No se pudieron mandar los recordatorios de ficha.", exc_info=True
+        )
+        return 0
 
 
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -859,6 +979,11 @@ async def train_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if parts[1] == "done":
         recs = load_recruiters()
         rec = recs.get(str(user.id), {})
+        # Aviso a Santiago una sola vez: si ya estaba completa o ya se
+        # avisó, un segundo 'Terminé' (o repasar y terminar de nuevo)
+        # no vuelve a avisar.
+        ya_completa = rec.get("capacitacion") == "completa"
+        ya_avisado = get_meta(f"aviso_capacitacion_{user.id}") is not None
         rec["capacitacion"] = "completa"
         rec["capacitacion_en"] = datetime.date.today().isoformat()
         rec["training_step"] = 12
@@ -873,6 +998,8 @@ async def train_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         )
         if query.message is not None:
             await send_menu_footer(query.message, user.id)
+        if not ya_completa and not ya_avisado:
+            await _avisar_fin_capacitacion(context, user.id)
         return
     step = int(parts[2])
     set_training_step(user.id, step)
@@ -889,6 +1016,14 @@ def _save_ficha_draft(update, context) -> None:
     ficha = context.user_data.get("ficha")
     if ficha:
         save_draft(update.effective_user.id, ficha)
+        # Marca de última actividad del borrador (recordatorio de
+        # ficha a medias): cada dato nuevo reinicia el conteo de 4
+        # horas, y como la marca cambia, un borrador ya recordado se
+        # puede volver a recordar si se vuelve a quedar parado.
+        set_meta(
+            f"ficha_actualizada_{update.effective_user.id}",
+            datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        )
 
 
 def _empresa_keyboard() -> InlineKeyboardMarkup:

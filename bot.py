@@ -23,7 +23,7 @@ from telegram import Update
 from telegram.ext import Application
 
 import config
-from handlers import build_handlers, maybe_send_nightly_resumen
+from handlers import build_handlers, maybe_send_ficha_reminders, maybe_send_nightly_resumen
 
 logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
@@ -49,12 +49,17 @@ def make_web_app(ptb_app) -> web.Application:
     """
     async def handle_health(request):
         # El ping de UptimeRobot (cada 5 min) es también el reloj del
-        # resumen nocturno: si toca, se manda a Santiago. Si algo
-        # falla, /health sigue respondiendo 200 "ok" igual.
+        # resumen nocturno y de los recordatorios de ficha a medias:
+        # si toca, se mandan. Si algo falla, /health sigue
+        # respondiendo 200 "ok" igual.
         try:
             await maybe_send_nightly_resumen(ptb_app.bot)
         except Exception:
             logger.warning("Resumen nocturno falló en /health.", exc_info=True)
+        try:
+            await maybe_send_ficha_reminders(ptb_app.bot)
+        except Exception:
+            logger.warning("Recordatorios de ficha fallaron en /health.", exc_info=True)
         return web.Response(text="ok")
 
     async def handle_webhook(request):

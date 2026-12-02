@@ -50,6 +50,18 @@ de 2026.
    semana por reclutador (solo cifras del reclutador). Santiago también
    lo puede pedir cuando quiera con **/resumen** (solo él). Si no hubo
    movimiento, el resumen lo dice en una línea.
+8. **Dos avisos** (cada reclutador usa el bot por su cuenta, en privado;
+   no hace falta ningún grupo):
+   - Cuando un reclutador termina la capacitación, Santiago recibe en
+     privado: "🎓 [nombre] terminó la capacitación." Una sola vez por
+     reclutador, aunque repase y vuelva a terminar.
+   - Si un reclutador deja una ficha a medias 4 horas o más, el bot le
+     recuerda en privado que la termine ("Te quedó una ficha a medias
+     de [candidato] — ¿la terminamos? Toca 📋 Nueva ficha para seguir
+     donde ibas."). Solo entre 08:00 y 21:00, una vez por borrador; si
+     el reclutador toca el borrador, el conteo se reinicia. El reloj de
+     estos recordatorios es el mismo ping de /health del resumen
+     nocturno.
 
 En los grupos solo responde a comandos y a menciones directas. No publica
 en grupos ni busca candidatos.
