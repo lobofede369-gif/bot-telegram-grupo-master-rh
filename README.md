@@ -25,6 +25,14 @@ de 2026.
    por Telegram para la nómina.
 5. **Recibe fichas de candidatos del reclutador**: formulario de 10 datos
    (incluye edad) y la ficha completa se la manda a Santiago por Telegram.
+   Para CEDIS, el bot sugiere automáticamente el punto de reclutamiento
+   más cercano según la colonia del candidato, con su hora de cita (10
+   minutos antes de la salida) y su recorrido; si la colonia tiene una
+   ruta diaria verificada cerca, lo anota, y si el punto queda lejos
+   (~10 km o más) lo marca para que el reclutador lo confirme con el
+   candidato. Para PCN, NIDEC y PIASA el punto es el AutoZone del centro
+   de Apodaca (cita 9:00 o 10:00 a. m.). Si la colonia no se reconoce,
+   el punto se confirma con Santiago y se escribe a mano.
 
 En los grupos solo responde a comandos y a menciones directas. No publica
 en grupos ni busca candidatos.
@@ -37,18 +45,25 @@ en grupos ni busca candidatos.
 - Enseña **solo** las comisiones del reclutador (PCN $540/$600/$720/$840,
   NIDEC $900, CEDIS $500 fijo pagado los domingos, PIASA $500 fijo).
   Nunca las cifras de lo que recibe Santiago.
-- Las rutas y los puntos de reclutamiento **no están en el bot**: si un
-  reclutador pregunta por una ruta o un punto, el bot dice que se
-  confirman con Santiago. Solo el punto de reunión para entrevistas de
-  PCN y NIDEC (AutoZone del centro de Apodaca) aparece en la
-  capacitación y en la ficha.
+- Las rutas y los puntos de reclutamiento **no están en las páginas
+  de /vacantes ni en las respuestas libres**: si un reclutador pregunta
+  por una ruta o un punto, el bot dice que se confirman con Santiago.
+  Excepción: solo en la ficha de CEDIS el bot sugiere el punto más
+  cercano según la colonia (con su hora de cita y su recorrido) y anota
+  si hay una ruta diaria verificada cerca; si el punto queda lejos, lo
+  marca y el reclutador lo confirma con el candidato. Los puntos y las
+  paradas viven solo en `points.py` (tabla verificada del flyer y del
+  croquis) y nunca se listan en otro lado. Solo el punto de reunión para
+  entrevistas de PCN, NIDEC y PIASA (AutoZone del centro de Apodaca)
+  aparece en la capacitación y en la ficha.
 - El requisito de experiencia de NIDEC y su criterio de pago están
   **sin confirmar** en la guía: el bot siempre dice que se confirman con
-  el coordinador, nunca inventa. Lo mismo para el punto, el horario y los
-  documentos de entrevista de PIASA.
-- Entrevistas PCN y NIDEC: lunes a jueves, 9:00 y 10:00 a. m., AutoZone
-  del centro de Apodaca. El candidato nunca va directo a la planta.
-  CEDIS y PIASA: día, hora y punto se confirman con Santiago.
+  el coordinador, nunca inventa. Lo mismo para los documentos de
+  entrevista de PIASA.
+- Entrevistas PCN, NIDEC y PIASA: lunes a jueves, 9:00 y 10:00 a. m.,
+  AutoZone del centro de Apodaca. El candidato nunca va directo a la
+  planta. CEDIS: el punto se sugiere en la ficha según la colonia; si
+  no se reconoce, se confirma con Santiago.
 - PCN: la nómina del trabajador se confirma con el coordinador (Santiago
   dijo "déjalo así": no va banco ni día de pago en la página de PCN).
 - El nombre del bot es configurable (`BOT_DISPLAY_NAME`): Santiago elige
@@ -137,6 +152,8 @@ handlers.py       Menú, registro, capacitación, fichas, Q&A, admin, grupos
 ai.py             Cliente FableAI (claude-sonnet-5-5)
 texts.py          Capacitación (12 pasos) + páginas por empresa + base de
                   conocimiento (solo cifras del reclutador, sin rutas/puntos)
+points.py         Tabla de puntos CEDIS + notas de ruta diaria verificada,
+                  solo para la sugerencia automática de la ficha
 validation.py     Validadores y formato de ficha
 store.py          JSON local (data/*.json)
 data/             registered.json (allowlist), recruiters.json, fichas.json
@@ -163,9 +180,10 @@ TELEGRAM_BOT_TOKEN=x FABLEAI_API_KEY=x SANTIAGO_TELEGRAM_ID=1 \
   gratis el disco es efímero y se reinicia con cada redespliegue. La
   sincronización con Google Sheets queda para una versión posterior.
 - PIASA: su punto y horario de entrevista son los mismos que NIDEC
-  (AutoZone, lun-jue 9:00 y 10:00 a. m.), confirmados por Santiago, pero
-  por su decisión NO van en los textos del bot. Los documentos para la
-  entrevista de PIASA siguen pendientes de confirmar.
+  (AutoZone, lun-jue 9:00 y 10:00 a. m.), confirmados por Santiago; van
+  en la capacitación y en la ficha, pero NO en su página de /vacantes.
+  Los documentos para la entrevista de PIASA siguen pendientes de
+  confirmar.
 - El bot no contesta a desconocidos ni a candidatos. Si un reclutador
   cambia de teléfono, su ID de Telegram no cambia: sigue registrado.
 - Si FableAI se queda sin crédito, las preguntas libres fallan con aviso;
@@ -175,7 +193,7 @@ TELEGRAM_BOT_TOKEN=x FABLEAI_API_KEY=x SANTIAGO_TELEGRAM_ID=1 \
 ## Verificación final
 
 ```bash
-python -m py_compile bot.py config.py store.py validation.py texts.py ai.py handlers.py
+python -m py_compile bot.py config.py store.py validation.py texts.py ai.py handlers.py points.py
 python tests/test_bot.py
 python tests/test_flows.py
 ```

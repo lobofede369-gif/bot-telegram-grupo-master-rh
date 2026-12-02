@@ -56,6 +56,19 @@ def valid_fecha(text: str) -> bool:
     return 1 <= dia <= 31 and 1 <= mes <= 12
 
 
+def normalizar_hora(text):
+    """Hora de cita escrita a mano: '9:30', '9:30 a.m.', '09:30 am'
+    -> '9:30 a. m.'; cualquier otra cosa -> None."""
+    t = (text or "").strip().lower().replace(".", "")
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})\s*(a\s*m)?", t)
+    if not m:
+        return None
+    hora, minuto = int(m.group(1)), int(m.group(2))
+    if not (1 <= hora <= 12 and 0 <= minuto <= 59):
+        return None
+    return f"{hora}:{minuto:02d} a. m."
+
+
 def format_ficha(d: dict) -> str:
     """Ficha en texto plano, mismo formato que las fichas de WhatsApp."""
     lider = d.get("lider") or "—"

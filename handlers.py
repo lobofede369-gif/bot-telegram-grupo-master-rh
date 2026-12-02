@@ -23,6 +23,7 @@ from telegram.ext import (
 
 import ai
 import config
+from points import suggest_cedis_point, texto_sugerencia
 from store import load_json, save_json
 from texts import (
     BOT_DISPLAY_NAME,
@@ -33,6 +34,7 @@ from texts import (
 )
 from validation import (
     format_ficha,
+    normalizar_hora,
     valid_ciudad,
     valid_cuenta,
     valid_edad,
@@ -55,7 +57,8 @@ from validation import (
     FICHA_PUNTO,
     FICHA_LIDER,
     FICHA_CONFIRMAR,
-) = range(4, 15)
+    FICHA_HORA_MANUAL,
+) = range(4, 16)
 
 QA_COOLDOWN_SECONDS = 5
 
@@ -498,6 +501,8 @@ async def ficha_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
     context.user_data["ficha"] = {
         "reclutador": recruiter_name(update.effective_user.id)
     }
+    context.user_data.pop("ficha_manual_punto", None)
+    context.user_data.pop("ficha_sugerencia", None)
     await msg.reply_text(
         "Vamos a armar la ficha de tu candidato. Te pido los datos uno por uno.\n\n"
         "1 de 10 · Nombre completo del candidato:"
@@ -554,7 +559,11 @@ async def ficha_colonia(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
             [
                 InlineKeyboardButton("PCN", callback_data="ficha:empresa:PCN"),
                 InlineKeyboardButton("NIDEC", callback_data="ficha:empresa:NIDEC"),
-            ]
+            ],
+            [
+                InlineKeyboardButton("CEDIS Salinas", callback_data="ficha:empresa:CEDIS"),
+                InlineKeyboardButton("PIASA", callback_data="ficha:empresa:PIASA"),
+            ],
         ]
     )
     await update.message.reply_text(
@@ -563,20 +572,27 @@ async def ficha_colonia(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
     return FICHA_EMPRESA
 
 
+# clave de botón -> (nombre en la ficha, puestos que ofrece)
+FICHA_EMPRESAS = {
+    "PCN": ("PCN", ["Ayudante General", "Montacarguista HS"]),
+    "NIDEC": ("NIDEC", ["Ayudante General"]),
+    "CEDIS": ("CEDIS Salinas", ["Picker", "Maniobras de armado"]),
+    "PIASA": ("PIASA", ["Ayudante General"]),
+}
+
+
 async def ficha_empresa_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
-    empresa = query.data.split(":")[2]
-    context.user_data["ficha"]["empresa"] = empresa
-    if empresa == "PCN":
-        buttons = [
-            [InlineKeyboardButton("Ayudante General", callback_data="ficha:puesto:Ayudante General")],
-            [InlineKeyboardButton("Montacarguista HS", callback_data="ficha:puesto:Montacarguista HS")],
-        ]
-    else:
-        buttons = [[InlineKeyboardButton("Ayudante General", callback_data="ficha:puesto:Ayudante General")]]
+    clave = query.data.split(":")[2]
+    nombre, puestos = FICHA_EMPRESAS[clave]
+    context.user_data["ficha"]["empresa"] = nombre
+    buttons = [
+        [InlineKeyboardButton(p, callback_data=f"ficha:puesto:{p}")]
+        for p in puestos
+    ]
     await query.edit_message_text(
-        f"Empresa: {empresa}\n\n6 de 10 · ¿Qué puesto?",
+        f"Empresa: {nombre}\n\n6 de 10 · ¿Qué puesto?",
         reply_markup=InlineKeyboardMarkup(buttons),
     )
     return FICHA_PUESTO
@@ -601,6 +617,34 @@ async def ficha_fecha(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
         )
         return FICHA_FECHA
     context.user_data["ficha"]["fecha"] = text
+    if context.user_data["ficha"]["empresa"] == "CEDIS Salinas":
+        # CEDIS: la hora viene del punto. Se sugiere el punto más cercano
+        # según la colonia; si no se reconoce, se confirma con Santiago.
+        sug = suggest_cedis_point(context.user_data["ficha"]["colonia"])
+        if sug:
+            context.user_data["ficha"]["punto"] = sug["punto"]
+            context.user_data["ficha"]["hora"] = sug["cita"] + " a. m."
+            context.user_data["ficha_sugerencia"] = sug
+            keyboard = InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("✅ Confirmar este punto", callback_data="ficha:punto:confirm")],
+                    [InlineKeyboardButton("✏️ Escribir otro punto", callback_data="ficha:punto:otro")],
+                ]
+            )
+            await update.message.reply_text(
+                "8 y 9 de 10 · Punto y hora de la cita (te sugiero el más "
+                "cercano según su colonia):\n\n"
+                + texto_sugerencia(sug)
+                + "\n\n¿Confirmo este punto?",
+                reply_markup=keyboard,
+            )
+            return FICHA_PUNTO
+        context.user_data["ficha_manual_punto"] = True
+        await update.message.reply_text(
+            "8 y 9 de 10 · No reconozco esa colonia, así que el punto de "
+            "reclutamiento se confirma con Santiago. Escríbeme el punto:"
+        )
+        return FICHA_PUNTO
     keyboard = InlineKeyboardMarkup(
         [
             [
@@ -618,7 +662,8 @@ async def ficha_fecha(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
 async def ficha_hora_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
-    hora = query.data.split(":")[2]
+    # maxsplit=2: la hora misma lleva ":" ("ficha:hora:10:00" -> "10:00").
+    hora = query.data.split(":", 2)[2]
     context.user_data["ficha"]["hora"] = hora + " a. m."
     keyboard = InlineKeyboardMarkup(
         [[InlineKeyboardButton("AutoZone del centro de Apodaca", callback_data="ficha:punto:autozone")]]
@@ -635,7 +680,17 @@ async def ficha_hora_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
 async def ficha_punto_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
-    context.user_data["ficha"]["punto"] = "AutoZone del centro de Apodaca"
+    action = query.data.split(":")[2]
+    if action == "autozone":
+        # PCN, NIDEC y PIASA: punto fijo de entrevista.
+        context.user_data["ficha"]["punto"] = "AutoZone del centro de Apodaca"
+    elif action == "confirm":
+        # CEDIS: punto y hora ya quedaron guardados al mostrar la sugerencia.
+        pass
+    elif action == "otro":
+        context.user_data["ficha_manual_punto"] = True
+        await query.edit_message_text("Escríbeme el punto de reclutamiento:")
+        return FICHA_PUNTO
     await query.edit_message_text(
         "10 de 10 · ¿Quién es el líder de este candidato?\n"
         "Escribe el nombre o escribe «no» si no hay líder."
@@ -645,13 +700,47 @@ async def ficha_punto_callback(update: Update, context: ContextTypes.DEFAULT_TYP
 
 async def ficha_punto_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     text = (update.message.text or "").strip()
+    ficha = context.user_data["ficha"]
     if len(text) < 3:
-        await update.message.reply_text(
-            "El punto oficial es el AutoZone del centro de Apodaca. Toca el "
-            "botón o escríbelo."
-        )
+        if ficha.get("empresa") == "CEDIS Salinas":
+            await update.message.reply_text(
+                "Escríbeme el punto de reclutamiento:"
+            )
+        else:
+            await update.message.reply_text(
+                "El punto oficial es el AutoZone del centro de Apodaca. Toca el "
+                "botón o escríbelo."
+            )
         return FICHA_PUNTO
-    context.user_data["ficha"]["punto"] = text
+    ficha["punto"] = text
+    if (
+        ficha.get("empresa") == "CEDIS Salinas"
+        and context.user_data.get("ficha_manual_punto")
+    ):
+        # Punto escrito a mano: la hora no viene del punto, se pide aparte.
+        context.user_data.pop("ficha_manual_punto", None)
+        await update.message.reply_text(
+            "9 de 10 · ¿A qué hora es la cita? Escríbela como HH:MM, por "
+            "ejemplo 9:30."
+        )
+        return FICHA_HORA_MANUAL
+    await update.message.reply_text(
+        "10 de 10 · ¿Quién es el líder de este candidato?\n"
+        "Escribe el nombre o escribe «no» si no hay líder."
+    )
+    return FICHA_LIDER
+
+
+async def ficha_hora_manual(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    """Hora de cita escrita a mano (solo CEDIS con punto manual)."""
+    text = (update.message.text or "").strip()
+    hora = normalizar_hora(text)
+    if not hora:
+        await update.message.reply_text(
+            "La hora debe ser HH:MM, por ejemplo 9:30. Escríbela de nuevo."
+        )
+        return FICHA_HORA_MANUAL
+    context.user_data["ficha"]["hora"] = hora
     await update.message.reply_text(
         "10 de 10 · ¿Quién es el líder de este candidato?\n"
         "Escribe el nombre o escribe «no» si no hay líder."
@@ -685,6 +774,8 @@ async def ficha_confirm_callback(update: Update, context: ContextTypes.DEFAULT_T
         context.user_data["ficha"] = {
             "reclutador": recruiter_name(update.effective_user.id)
         }
+        context.user_data.pop("ficha_manual_punto", None)
+        context.user_data.pop("ficha_sugerencia", None)
         await query.edit_message_text(
             "Va de nuevo.\n\n1 de 10 · Nombre completo del candidato:"
         )
@@ -704,6 +795,8 @@ async def ficha_confirm_callback(update: Update, context: ContextTypes.DEFAULT_T
     )
     save_json(config.FICHAS_FILE, fichas)
     context.user_data.pop("ficha", None)
+    context.user_data.pop("ficha_manual_punto", None)
+    context.user_data.pop("ficha_sugerencia", None)
     sent = False
     if config.SANTIAGO_TELEGRAM_ID:
         try:
@@ -781,6 +874,8 @@ async def group_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 async def cmd_cancelar(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     context.user_data.pop("reg", None)
     context.user_data.pop("ficha", None)
+    context.user_data.pop("ficha_manual_punto", None)
+    context.user_data.pop("ficha_sugerencia", None)
     await update.message.reply_text("Cancelado, no guardé nada.")
     return ConversationHandler.END
 
@@ -819,6 +914,9 @@ def build_handlers():
             FICHA_PUNTO: [
                 CallbackQueryHandler(ficha_punto_callback, pattern=r"^ficha:punto:"),
                 MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_punto_text),
+            ],
+            FICHA_HORA_MANUAL: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_hora_manual)
             ],
             FICHA_LIDER: [MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_lider)],
             FICHA_CONFIRMAR: [CallbackQueryHandler(ficha_confirm_callback, pattern=r"^ficha:(confirm|restart|cancel)$")],
