@@ -211,7 +211,8 @@ async def main():
     await H.vacantes_callback(upd, ctx)
     check("página PIASA trae Banamex", any("Banamex" in e for e in m.edits))
     check("página PIASA trae desfasada", any("desfasada" in e for e in m.edits))
-    check("página PIASA no trae punto", all("AutoZone" not in e for e in m.edits))
+    check("página PIASA trae punto AutoZone", any("AutoZone del centro de Apodaca" in e for e in m.edits))
+    check("página PIASA documentos se confirman", any("documentos" in e.lower() and "coordinador" in e.lower() for e in m.edits))
     upd, m = query_update(user, "company:PCN")
     await H.vacantes_callback(upd, ctx)
     check("página PCN trae aguinaldo", any("Aguinaldo 30 días" in e for e in m.edits))
@@ -483,6 +484,84 @@ async def main():
     await H.cmd_registrar(upd, ctx)
     reg = json.load(open(config.REGISTERED_FILE))
     check("Santiago registra nuevo id", "333" in reg)
+
+    # 9. Preguntas de rutas: el bot contesta con los datos verificados
+    # del croquis, sin pasar por la IA; lo no verificado se deriva a
+    # Santiago. Contexto fresco por pregunta (el Q&A tiene 5 s de pausa).
+    async def _preguntar(texto):
+        _upd, _m = msg_update(user, texto)
+        await H.qa_text(_upd, FakeContext(bot))
+        return _m.replies
+
+    _r = await _preguntar("¿Tenemos ruta en Apodaca para CEDIS?")
+    check("ruta CEDIS Apodaca trae parada y hora", any("7:30" in r for r in _r))
+    check("ruta CEDIS Apodaca trae punto Pueblo Nuevo 5:50", any("Pueblo Nuevo" in r and "5:50" in r for r in _r))
+    _r = await _preguntar("¿Hay transporte en Apodaca para CEDIS?")
+    check("transporte CEDIS Apodaca también responde con ruta", any("Pueblo Nuevo" in r and "5:50" in r for r in _r))
+    _r = await _preguntar("¿Hay ruta en Félix U. Gómez para CEDIS?")
+    check("ruta Félix trae 6:43 y aviso de lejos", any("6:43" in r and "lejos" in r and "16 km" in r for r in _r))
+    _r = await _preguntar("¿Hay ruta en Prados de Santa Rosa para CEDIS?")
+    check("ruta Prados trae Guadalupe–Apodaca y Pueblo Nuevo", any("Guadalupe–Apodaca" in r and "Pueblo Nuevo" in r for r in _r))
+    _r = await _preguntar("¿Hay ruta en Colonia Inventada para CEDIS?")
+    check("ruta colonia inventada deriva a Santiago sin inventar", any("se confirman con Santiago" in r for r in _r) and not any("Pueblo Nuevo" in r for r in _r))
+    _r = await _preguntar("¿Hay ruta en Tréboles para NIDEC?")
+    check("ruta NIDEC Tréboles trae paradas y hora de día", any("Tréboles" in r and "5:51" in r for r in _r))
+    _r = await _preguntar("¿Hay ruta en Juárez para PCN?")
+    check("ruta PCN Juárez trae ruta y horas", any("Juárez–Guadalupe" in r and "5:00" in r and "8:30" in r for r in _r))
+    _r = await _preguntar("¿Hay ruta en Prados de la Cieneguita para PCN?")
+    check("ruta PCN Prados trae Metroplex 6:10", any("Metroplex" in r and "6:10" in r for r in _r))
+    _r = await _preguntar("¿Hay ruta en Lomas de San Martín para PCN?")
+    check("ruta PCN Lomas no inventa parada cercana", any("no hay parada cercana" in r and "9.3 km" in r for r in _r))
+    _r = await _preguntar("¿Hay ruta en Cantoral para PIASA?")
+    check("ruta PIASA Cantoral trae 4:40 y llegada 5:45", any("4:40" in r and "5:45" in r for r in _r))
+    _r = await _preguntar("¿Hay ruta en Apodaca?")
+    check("ruta sin empresa pregunta cuál", any("¿Para qué empresa es la ruta?" in r for r in _r))
+    # Preguntas que NO son de ruta sí pasan por la IA (simulada aquí).
+    _ask_real = H.ai.ask
+    async def _ask_fake(pregunta):
+        return "Respuesta simulada de la IA."
+    H.ai.ask = _ask_fake
+    try:
+        _r = await _preguntar("¿Cuánto pagan en CEDIS?")
+        check("pregunta no de ruta usa la IA", any("Respuesta simulada de la IA." in r for r in _r))
+        _r = await _preguntar("¿Cuánto es el apoyo de transporte en NIDEC?")
+        check("apoyo de transporte NIDEC no se confunde con ruta", any("Respuesta simulada de la IA." in r for r in _r))
+    finally:
+        H.ai.ask = _ask_real
+
+    # 10. GET /health responde 200 "ok" (monitoreo de disponibilidad).
+    from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
+    import bot as bot_mod  # noqa: E402
+
+    class _FakeApp:
+        def __init__(self):
+            self.bot = None
+            self.update_queue = asyncio.Queue()
+
+    _fake = _FakeApp()
+    _web_app = bot_mod.make_web_app(_fake)
+    _client = TestClient(TestServer(_web_app))
+    await _client.start_server()
+    try:
+        _resp = await _client.get("/health")
+        check("/health responde 200 ok", _resp.status == 200 and (await _resp.text()) == "ok")
+        _resp = await _client.get("/")
+        check("GET / sigue 404", _resp.status == 404)
+        _resp = await _client.post(
+            "/TOKENMALO",
+            json={"update_id": 1, "message": {"message_id": 1, "date": 1700000000, "chat": {"id": 1, "type": "private"}, "text": "hola"}},
+        )
+        check("webhook con token malo responde 404", _resp.status == 404)
+        config.TELEGRAM_BOT_TOKEN = "TESTTOKEN"
+        _resp = await _client.post(
+            "/TESTTOKEN",
+            json={"update_id": 1, "message": {"message_id": 1, "date": 1700000000, "chat": {"id": 1, "type": "private"}, "text": "hola"}},
+        )
+        check("webhook con token válido responde 200", _resp.status == 200)
+        _upd = _fake.update_queue.get_nowait()
+        check("webhook pone el update en la cola", _upd.message.text == "hola")
+    finally:
+        await _client.close()
 
     print()
     if FAILURES:

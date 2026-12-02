@@ -91,16 +91,19 @@ check("ficha sin líder muestra guion", "Líder: —" in format_ficha({"lider": 
 # 3) Las cifras del reclutador sí están: PCN $540/$600/$720/$840, NIDEC $900,
 #    CEDIS $500, PIASA $500.
 # 4) Nunca nombres de rutas ni puntos de reclutamiento en las páginas
-#    de /vacantes ni en la base de conocimiento: esos se confirman con
-#    Santiago. El punto de reunión para entrevistas de PCN/NIDEC/PIASA
-#    (AutoZone) sí está permitido: es punto fijo de entrevista, no de
-#    reclutamiento, y la ficha depende de él.
+#    de /vacantes ni en la base de conocimiento: las rutas las contesta
+#    el bot con los datos verificados de routes.py (nunca se listan en
+#    páginas ni en respuestas libres de la IA). El punto de reunión para
+#    entrevistas de PCN/NIDEC/PIASA (AutoZone) sí está permitido: es
+#    punto fijo de entrevista, no de reclutamiento, y la ficha depende
+#    de él.
 #    EXCEPCIÓN: points.py SÍ contiene los puntos CEDIS y paradas de
 #    transporte verificadas, pero solo para la sugerencia automática de
 #    la ficha (nunca se listan en páginas ni en respuestas libres). Por
 #    eso points.py NO está en VISIBLE_FILES: el chequeo de abajo cubre
 #    texts.py, handlers.py y ai.py, donde no debe aparecer ningún nombre
-#    de punto o ruta.
+#    de punto o ruta. routes.py es la otra excepción: ahí viven TODAS
+#    las rutas verificadas de las 4 empresas para el Q&A.
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VISIBLE_FILES = [
     os.path.join(BASE, "texts.py"),
@@ -332,6 +335,111 @@ check(
     "base de conocimiento sin rutas/puntos",
     not any(p in GUIDE_KNOWLEDGE for p in FORBIDDEN_PLACES),
 )
+
+# --- Rutas de las 4 empresas (routes.py) ---
+# Respuestas deterministas para el Q&A, con datos verificados del croquis.
+# La IA no las genera: qa_text las contesta antes de llamar a la IA.
+from routes import (  # noqa: E402
+    TEXTO_SIN_EMPRESA,
+    detectar_empresa,
+    es_pregunta_ruta,
+    texto_ruta,
+    tiene_dato_ruta,
+)
+
+check("detectar CEDIS", detectar_empresa("¿Tenemos ruta en Apodaca para CEDIS?") == "CEDIS")
+check("detectar NIDEC", detectar_empresa("¿hay ruta en Tréboles para NIDEC?") == "NIDEC")
+check("detectar PCN", detectar_empresa("¿hay ruta en Juárez para PCN?") == "PCN")
+check("detectar PIASA", detectar_empresa("¿hay ruta en Cantoral para PIASA?") == "PIASA")
+check("detectar PIASA por Kronos", detectar_empresa("¿hay ruta en Cantoral para Kronos?") == "PIASA")
+check("sin empresa -> None", detectar_empresa("¿hay ruta en Apodaca?") is None)
+check("dos empresas -> None", detectar_empresa("¿hay ruta en CEDIS y NIDEC?") is None)
+
+check("es ruta: tenemos ruta", es_pregunta_ruta("¿Tenemos ruta en Apodaca para CEDIS?"))
+check("es ruta: por dónde pasa el camión", es_pregunta_ruta("¿por dónde pasa el camión de CEDIS?"))
+check("es ruta: cómo llego", es_pregunta_ruta("¿cómo llego al CEDIS?"))
+check("no es ruta: cuánto pagan", not es_pregunta_ruta("¿cuánto pagan en CEDIS?"))
+check("no es ruta: transporte a secas", not es_pregunta_ruta("¿hay transporte en CEDIS?"))
+check("no es ruta: apoyo transporte NIDEC", not es_pregunta_ruta("¿cuánto es el apoyo de transporte en NIDEC?"))
+
+_r = texto_ruta("CEDIS", "¿Tenemos ruta en Apodaca para CEDIS?")
+check("CEDIS Apodaca trae parada y hora", "7:30" in _r)
+check("CEDIS Apodaca trae punto Pueblo Nuevo 5:50", "Pueblo Nuevo" in _r and "5:50" in _r)
+check("CEDIS Apodaca trae estar 10 min antes", "10 minutos antes" in _r)
+_r = texto_ruta("CEDIS", "¿Hay ruta en Félix U. Gómez para CEDIS?")
+check("CEDIS Félix trae 6:43", "6:43" in _r)
+check("CEDIS Félix trae punto y aviso de lejos", "Pueblo Nuevo" in _r and "lejos" in _r and "16 km" in _r)
+_r = texto_ruta("CEDIS", "¿Hay ruta en Prados de Santa Rosa para CEDIS?")
+check("CEDIS Prados trae Guadalupe–Apodaca", "Guadalupe–Apodaca" in _r and "7:16" in _r)
+check("CEDIS Prados trae punto Pueblo Nuevo", "Pueblo Nuevo" in _r and "5:50" in _r)
+_r = texto_ruta("CEDIS", "¿Hay ruta en Pesquería para CEDIS?")
+check("CEDIS Pesquería sin ruta pero con punto", "no hay ruta" in _r.lower() and "Pueblo Nuevo" in _r)
+_r = texto_ruta("CEDIS", "¿Hay ruta en Colonia Inventada para CEDIS?")
+check("CEDIS colonia inventada deriva sin inventar", "se confirman con Santiago" in _r and "Pueblo Nuevo" not in _r)
+_r = texto_ruta("CEDIS", "¿Hay ruta en San Isidro para CEDIS?")
+check("CEDIS San Isidro ambiguo deriva", "se confirman con Santiago" in _r)
+_r = texto_ruta("CEDIS", "¿Hay ruta en Santa Rosa para CEDIS?")
+check("CEDIS Santa Rosa ambiguo deriva", "se confirman con Santiago" in _r)
+_r = texto_ruta("CEDIS", "¿Hay ruta en Villas del Arco para CEDIS?")
+check("CEDIS Villas del Arco trae punto 9:30", "Villas del Arco" in _r and "9:30" in _r)
+
+_r = texto_ruta("NIDEC", "¿Hay ruta en Tréboles para NIDEC?")
+check("NIDEC Tréboles trae paradas", "Tréboles" in _r and "Lomas de San Martín" in _r)
+check("NIDEC Tréboles trae hora de día verificada", "5:51" in _r)
+check("NIDEC Tréboles no usa hora de tarde fuera de secuencia", "17:49" not in _r)
+check("NIDEC Tréboles deriva la tarde", "se confirman con Santiago" in _r)
+check("NIDEC Tréboles trae punto AutoZone", "AutoZone" in _r and "9:00" in _r)
+_r = texto_ruta("NIDEC", "¿Hay ruta en Santa Elena para NIDEC?")
+check("NIDEC Santa Elena trae horas", "5:40" in _r and "6:40" in _r)
+_r = texto_ruta("NIDEC", "¿Hay ruta en Pesquería para NIDEC?")
+check("NIDEC Pesquería deriva sin inventar", "pregúntale a Santiago" in _r and "5:" not in _r)
+
+_r = texto_ruta("PCN", "¿Hay ruta en Juárez para PCN?")
+check("PCN Juárez trae ruta Juárez–Guadalupe", "Juárez–Guadalupe" in _r)
+check("PCN Juárez trae horas 5:00/1:00/8:30", "5:00" in _r and "1:00" in _r and "8:30" in _r)
+check("PCN Juárez trae punto AutoZone", "AutoZone" in _r and "9:00" in _r)
+_r = texto_ruta("PCN", "¿Hay ruta en Prados de la Cieneguita para PCN?")
+check("PCN Prados trae Av. Metroplex 6:10", "Metroplex" in _r and "6:10" in _r)
+check("PCN Prados trae 2:15 y 9:45", "2:15" in _r and "9:45" in _r)
+_r = texto_ruta("PCN", "¿Hay ruta en El Carmen para PCN?")
+check("PCN El Carmen trae Soriana Raúl Salinas 7.6 km", "Soriana Raúl Salinas" in _r and "7.6 km" in _r)
+check("PCN El Carmen trae horas 5:30/1:05/8:35", "5:30" in _r and "1:05" in _r and "8:35" in _r)
+_r = texto_ruta("PCN", "¿Hay ruta en Lomas de San Martín para PCN?")
+check("PCN Lomas no inventa parada cercana", "no hay parada cercana" in _r and "9.3 km" in _r)
+check("PCN Lomas no inventa hora de ruta", "5:30" not in _r and "6:10" not in _r)
+_r = texto_ruta("PCN", "¿Hay ruta en Zuazua para PCN?")
+check("PCN Zuazua trae ruta Zuazua–Pesquería", "Zuazua–Pesquería" in _r)
+check("PCN Zuazua trae 7 municipios", "Zuazua" in _r)
+_r = texto_ruta("PCN", "¿Hay ruta en Escobedo para PCN?")
+check("PCN Escobedo trae Sendero", "Sendero" in _r and "Soriana Raúl Salinas" in _r)
+_r = texto_ruta("PCN", "¿Hay ruta en San Nicolás para PCN?")
+check("PCN San Nicolás cubre municipio y deriva parada", "San Nicolás" in _r and "se confirman con Santiago" in _r)
+_r = texto_ruta("PCN", "¿Hay ruta en Monterrey para PCN?")
+check("PCN Monterrey fuera de cobertura", "la ruta se confirma con Santiago" in _r and "Apodaca" in _r)
+
+_r = texto_ruta("PIASA", "¿Hay ruta en Cantoral para PIASA?")
+check("PIASA Cantoral trae 4:40", "4:40" in _r)
+check("PIASA Cantoral trae llegada a planta 5:45", "5:45" in _r)
+_r = texto_ruta("PIASA", "¿Hay ruta en Colinas para PIASA?")
+check("PIASA Colinas sin horas en croquis deriva", "Colinas" in _r and "se confirman con Santiago" in _r)
+check("PIASA Colinas trae llegada a planta", "5:45" in _r)
+_r = texto_ruta("PIASA", "¿Hay ruta en Guadalupe para PIASA?")
+check("PIASA Guadalupe trae AutoZone 5:32", "AutoZone" in _r and "5:32" in _r)
+_r = texto_ruta("PIASA", "¿Hay ruta en Villa Regina para PIASA?")
+check("PIASA Villa Regina no se ofrece sin confirmar", "Villa Regina y Villa Cleopatra" not in _r and "Dime la colonia" in _r)
+
+check("sin empresa pide empresa", "¿Para qué empresa es la ruta?" in TEXTO_SIN_EMPRESA)
+check("tiene dato CEDIS Apodaca", tiene_dato_ruta("CEDIS", "¿hay ruta en Apodaca para CEDIS?"))
+check("tiene dato PCN Juárez", tiene_dato_ruta("PCN", "¿hay ruta en Juárez para PCN?"))
+check("sin dato: cuánto pagan NIDEC", not tiene_dato_ruta("NIDEC", "¿cuánto pagan en NIDEC?"))
+check("sin dato: colonia inventada CEDIS", not tiene_dato_ruta("CEDIS", "¿hay ruta en Colonia Inventada para CEDIS?"))
+
+# routes.py y bot.py (archivos nuevos/cambiados) sin lo prohibido.
+for _f in ["routes.py", "bot.py"]:
+    with open(os.path.join(BASE, _f), encoding="utf-8") as _fh:
+        _src = _fh.read()
+    check(f"{_f} sin orlando", "orlando" not in _src.lower())
+    check(f"{_f} sin 1500", "1500" not in _src and "$1,500" not in _src)
 
 print()
 if FAILURES:
