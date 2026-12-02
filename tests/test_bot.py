@@ -51,6 +51,13 @@ check("fecha DD/MM válida", valid_fecha("05/12"))
 check("fecha DD/MM/AAAA válida", valid_fecha("05/12/2026"))
 check("fecha inválida (mes 13)", not valid_fecha("05/13"))
 check("fecha con texto inválida", not valid_fecha("mañana"))
+# El día debe existir en el mes: 31 de febrero y 31 de abril no existen.
+check("fecha 31/02 inválida", not valid_fecha("31/02"))
+check("fecha 31/04 inválida", not valid_fecha("31/04"))
+check("fecha 30/04 válida", valid_fecha("30/04"))
+check("fecha 29/02 sin año válida (hay años bisiestos)", valid_fecha("29/02"))
+check("fecha 29/02/2023 inválida", not valid_fecha("29/02/2023"))
+check("fecha 29/02/2024 válida", valid_fecha("29/02/2024"))
 
 # --- Hora de cita escrita a mano ---
 check("hora 9:30 válida", normalizar_hora("9:30") == "9:30 a. m.")
@@ -335,6 +342,19 @@ check(
     "base de conocimiento sin rutas/puntos",
     not any(p in GUIDE_KNOWLEDGE for p in FORBIDDEN_PLACES),
 )
+_piasa = GUIDE_KNOWLEDGE.split(
+    "PIASA Kronos (Parque Kronos, Apodaca):", 1
+)[1].split("ENTREVISTAS", 1)[0]
+check(
+    "base de conocimiento: PIASA entrevista en AutoZone lunes-jueves",
+    "AutoZone del centro de Apodaca" in _piasa
+    and "lunes a jueves 9:00 y 10:00" in _piasa,
+)
+check(
+    "base de conocimiento: PIASA ya no dice que punto y horario se confirman",
+    "Punto, horario y documentos de la entrevista: se confirman"
+    not in GUIDE_KNOWLEDGE,
+)
 
 # --- Rutas de las 4 empresas (routes.py) ---
 # Respuestas deterministas para el Q&A, con datos verificados del croquis.
@@ -354,6 +374,17 @@ check("detectar PIASA", detectar_empresa("¿hay ruta en Cantoral para PIASA?") =
 check("detectar PIASA por Kronos", detectar_empresa("¿hay ruta en Cantoral para Kronos?") == "PIASA")
 check("sin empresa -> None", detectar_empresa("¿hay ruta en Apodaca?") is None)
 check("dos empresas -> None", detectar_empresa("¿hay ruta en CEDIS y NIDEC?") is None)
+# "Soriana" es la planta de CEDIS, pero también parte de paradas de PCN
+# ("Soriana Sendero"): solo cuenta como CEDIS si no hay otra empresa.
+check("soriana sola -> CEDIS", detectar_empresa("¿hay ruta en Soriana?") == "CEDIS")
+check(
+    "Soriana Sendero + PCN -> PCN",
+    detectar_empresa("¿la ruta Soriana Sendero sirve para PCN?") == "PCN",
+)
+check(
+    "soriana + dos empresas -> None",
+    detectar_empresa("¿ruta Soriana para NIDEC o CEDIS?") is None,
+)
 
 check("es ruta: tenemos ruta", es_pregunta_ruta("¿Tenemos ruta en Apodaca para CEDIS?"))
 check("es ruta: por dónde pasa el camión", es_pregunta_ruta("¿por dónde pasa el camión de CEDIS?"))
@@ -508,6 +539,26 @@ _est = estimate_money([])
 check("sin fichas = $0", _est["total"] == 0)
 _est = estimate_money([_ficha("CEDIS Salinas"), _ficha("NIDEC"), _ficha("PCN")])
 check("mixto suma por empresa", _est["total"] == 500 + 900 + 540)
+# Semana PCN en fecha CDMX, no UTC: una ficha mandada viernes 18:30 CDMX
+# (sábado 00:30 UTC) es de la semana que abrió el sábado anterior.
+_est = estimate_money([_ficha("PCN", "2026-12-05T00:30:00+00:00")])
+check(
+    "PCN viernes 18:30 CDMX cae en semana del 28 nov",
+    len(_est["pcn_weeks"]) == 1
+    and _est["pcn_weeks"][0]["week"] == "2026-11-28",
+)
+_est = estimate_money([_ficha("PCN", "2026-12-05T07:30:00+00:00")])
+check(
+    "PCN sábado 01:30 CDMX cae en semana del 5 dic",
+    len(_est["pcn_weeks"]) == 1
+    and _est["pcn_weeks"][0]["week"] == "2026-12-05",
+)
+_est = estimate_money([_ficha("PCN", "2026-12-05T00:30:00")])
+check(
+    "PCN con fecha sin zona se trata como UTC",
+    len(_est["pcn_weeks"]) == 1
+    and _est["pcn_weeks"][0]["week"] == "2026-11-28",
+)
 
 _dinero_2cedis = texto_dinero([_ficha("CEDIS Salinas"), _ficha("CEDIS Salinas")])
 check(
@@ -534,6 +585,11 @@ check(
 check(
     "texto avance sin fichas dice ninguna",
     "ninguna todavía" in texto_avance("Mari", 0, False, []),
+)
+check(
+    "texto avance paso fuera de rango no dice 13 de 12",
+    "paso 12 de 12" in texto_avance("Mari", 99, False, [])
+    and "13 de 12" not in texto_avance("Mari", 99, False, []),
 )
 
 check("pregunta cuánto llevo ganado", es_pregunta_avance("¿Cuánto llevo ganado?"))
@@ -687,6 +743,25 @@ check(
     "no hubo movimiento"
     in texto_resumen([], {}, {}, {}, _HOY),
 )
+_res_ayer = texto_resumen(
+    [],
+    {"222": {
+        "nombre": "Yuvitza Valenzuela", "training_step": 12,
+        "capacitacion": "completa", "capacitacion_en": "2026-11-30",
+    }},
+    {}, {}, _HOY,
+)
+check(
+    "resumen no dice paso 13 de 12 de quien terminó ayer",
+    "13 de 12" not in _res_ayer and "Yuvitza" not in _res_ayer,
+)
+check(
+    "resumen paso fuera de rango a medias se limita a 12",
+    "paso 12 de 12"
+    in texto_resumen(
+        [], {"444": {"nombre": "Loco", "training_step": 99}}, {}, {}, _HOY
+    ),
+)
 
 # --- Backend: JSON local por defecto + Supabase simulado + respaldo ---
 import tempfile  # noqa: E402
@@ -730,6 +805,16 @@ _store.set_training_step(111, 5)
 check(
     "JSON local guarda paso de capacitación",
     _store.get_training_step(111) == 5,
+)
+_store.set_training_step(111, 99)
+check(
+    "paso de capacitación fuera de rango se limita a 12",
+    _store.get_training_step(111) == 12,
+)
+_store.set_training_step(111, -3)
+check(
+    "paso de capacitación negativo se limita a 0",
+    _store.get_training_step(111) == 0,
 )
 check("meta vacía es None", _store.get_meta("resumen_enviado") is None)
 _store.set_meta("resumen_enviado", "2026-12-01")
@@ -810,6 +895,11 @@ check(
     "Supabase guarda borrador con upsert",
     any(m == "POST" and "/rest/v1/ficha_drafts" in u for m, u, _c in _calls),
 )
+check(
+    "Supabase borra borradores viejos antes de guardar el nuevo",
+    [m for m, u, _c in _calls if "/rest/v1/ficha_drafts" in u]
+    == ["DELETE", "POST"],
+)
 _calls.clear()
 _sb.save("fichas", [{"telegram_id": "111", "empresa": "PCN"}])
 check(
@@ -838,6 +928,82 @@ check(
     "respaldo: si Supabase falla, carga del JSON local",
     _store.load_collection("fichas", [], backend=_FailingBackend())
     == [{"empresa": "PCN"}],
+)
+
+
+def _mock_supabase_paginado(request):
+    if request.method == "GET" and request.url.path == "/rest/v1/fichas":
+        _offset = int(request.url.params.get("offset", 0))
+        if _offset == 0:
+            return _httpx.Response(200, json=[{"id": i} for i in range(1000)])
+        if _offset == 1000:
+            return _httpx.Response(
+                200, json=[{"id": 1000 + i} for i in range(500)]
+            )
+        return _httpx.Response(200, json=[])
+    return _httpx.Response(404, json={})
+
+
+_sb_pag = _store.SupabaseBackend(
+    "https://test.supabase.co", "test-key",
+    client=_httpx.Client(
+        transport=_httpx.MockTransport(_mock_supabase_paginado)
+    ),
+)
+check(
+    "Supabase pagina más de 1000 filas",
+    len(_sb_pag.load("fichas")) == 1500,
+)
+
+
+def _mock_supabase_vacio(request):
+    # Simula el modo en que falla una llave anon con RLS: lectura
+    # vacía (200) y escritura rechazada... aquí la escritura se acepta
+    # para probar el espejo; el 403 de escritura se prueba en vivo.
+    if request.method == "GET":
+        return _httpx.Response(200, json=[])
+    if request.method in ("POST", "DELETE"):
+        return _httpx.Response(200, json=[])
+    return _httpx.Response(404, json={})
+
+
+_sb_vacio = _store.SupabaseBackend(
+    "https://test.supabase.co", "test-key",
+    client=_httpx.Client(
+        transport=_httpx.MockTransport(_mock_supabase_vacio)
+    ),
+)
+_store._BACKEND = _sb_vacio
+_store.save_collection("registered", {"222": {"nombre": "Yuvitza"}})
+check(
+    "Supabase activo espeja el guardado en JSON local",
+    _store.load_collection("registered", backend=_store.LocalBackend())
+    == {"222": {"nombre": "Yuvitza"}},
+)
+check(
+    "lectura vacía de Supabase con local lleno usa el local",
+    _store.load_collection("registered") == {"222": {"nombre": "Yuvitza"}},
+)
+_store.reset_backend()
+
+import threading as _threading  # noqa: E402
+
+
+def _guardar_borrador(i):
+    _store.save_draft(700 + i, {"nombre": f"C{i}"})
+
+
+_hilos = [
+    _threading.Thread(target=_guardar_borrador, args=(i,)) for i in range(20)
+]
+for _h in _hilos:
+    _h.start()
+for _h in _hilos:
+    _h.join()
+_borradores = _store.load_collection("drafts", {})
+check(
+    "borradores concurrentes no se pierden",
+    all(str(700 + i) in _borradores for i in range(20)),
 )
 
 # routes.py y bot.py (archivos nuevos/cambiados) sin lo prohibido.

@@ -764,20 +764,41 @@ async def main():
         and bot.sent == [],
     )
 
-    # 11e. Fuera de la ventana (21:10 y 20:00) no se manda.
-    _ahora_2110 = _dt.datetime.combine(
-        _hoy_cdmx, _dt.time(21, 10), tzinfo=_ZoneInfo("America/Mexico_City")
-    )
-    _ahora_2000 = _dt.datetime.combine(
-        _hoy_cdmx, _dt.time(20, 0), tzinfo=_ZoneInfo("America/Mexico_City")
-    )
+    # 11e. Ventana del resumen nocturno: 21:00-21:29 (antes era solo
+    # 5 minutos y el ping de UptimeRobot, cada 5 min con fase fija,
+    # podía no caer nunca dentro). Se limpia meta antes de cada
+    # revisión para que la fecha guardada no tape el resultado.
+    def _ahora(hora, minuto):
+        return _dt.datetime.combine(
+            _hoy_cdmx, _dt.time(hora, minuto),
+            tzinfo=_ZoneInfo("America/Mexico_City"),
+        )
+
+    _save_coll("meta", {})
+    bot.sent.clear()
     check(
-        "resumen nocturno 21:10 no se manda",
-        await H.maybe_send_nightly_resumen(bot, _ahora_2110) is False,
+        "resumen nocturno 21:10 sí se manda (ventana 30 min)",
+        await H.maybe_send_nightly_resumen(bot, _ahora(21, 10)) is True,
     )
+    _save_coll("meta", {})
+    bot.sent.clear()
+    check(
+        "resumen nocturno 21:29 sí se manda",
+        await H.maybe_send_nightly_resumen(bot, _ahora(21, 29)) is True,
+    )
+    _save_coll("meta", {})
+    bot.sent.clear()
+    check(
+        "resumen nocturno 21:30 ya no se manda",
+        await H.maybe_send_nightly_resumen(bot, _ahora(21, 30)) is False
+        and bot.sent == [],
+    )
+    _save_coll("meta", {})
+    bot.sent.clear()
     check(
         "resumen nocturno 20:00 no se manda",
-        await H.maybe_send_nightly_resumen(bot, _ahora_2000) is False,
+        await H.maybe_send_nightly_resumen(bot, _ahora(20, 0)) is False
+        and bot.sent == [],
     )
 
     # 11f. Si el envío falla, no se guarda la fecha y /health sigue 200.
@@ -1332,6 +1353,337 @@ async def main():
     finally:
         bot_mod.maybe_send_ficha_reminders = _orig_rem
         await _client3.close()
+
+    # ------------------------------------------------------------------
+    # 14. Caza de bugs (2026-12-01): botones viejos, punto rechazado,
+    # re-registro, doble toque, /cancelar en grupo, fecha CDMX.
+    # ------------------------------------------------------------------
+    from store import clear_draft as _clear_draft  # noqa: E402
+    from store import get_training_step as _get_step  # noqa: E402
+    from store import load_draft as _load_draft  # noqa: E402
+
+    _u777 = FakeUser(777, "Test4", "test4")
+    _reg14 = _load_coll("registered", {})
+    _reg14["777"] = {"nombre": "Test4", "username": "test4"}
+    _save_coll2("registered", _reg14)
+
+    # 14a. Re-registrarse para cambiar la CLABE conserva la capacitación.
+    # (La sección 11 dejó a 222 con la capacitación completa y paso 12.)
+    _u222 = FakeUser(222, "Yuvitza Valenzuela", "yuvi")
+    bot.sent.clear()
+    upd, m = msg_update(_u222, "/registrarme")
+    await H.reg_start(upd, ctx)
+    upd, m = msg_update(_u222, "Yuvitza Valenzuela")
+    await H.reg_nombre(upd, ctx)
+    upd, m = msg_update(_u222, "012180099988877766")
+    await H.reg_cuenta(upd, ctx)
+    upd, m = msg_update(_u222, "Apodaca")
+    await H.reg_ciudad(upd, ctx)
+    upd, m = query_update(_u222, "reg:confirm")
+    state = await H.reg_confirm_callback(upd, ctx)
+    check("re-registro termina", state == -1)
+    recs = json.load(open(config.RECRUITERS_FILE))
+    check("re-registro conserva capacitación completa", recs["222"].get("capacitacion") == "completa")
+    check("re-registro conserva paso 12", recs["222"].get("training_step") == 12)
+    check("re-registro conserva fecha de fin", recs["222"].get("capacitacion_en") == _hoy_iso)
+    check("re-registro actualiza la CLABE", recs["222"].get("cuenta") == "012180099988877766")
+
+    # 14b. /registrar sin nombre conserva el nombre que ya tenía.
+    # (La sección 11 dejó a 333 como "Sharon".)
+    upd, m = msg_update(santiago, "/registrar 333")
+    ctx.args = ["333"]
+    await H.cmd_registrar(upd, ctx)
+    reg = json.load(open(config.REGISTERED_FILE))
+    check("registrar sin nombre conserva Sharon", reg["333"].get("nombre") == "Sharon")
+    check("registrar sin nombre conserva usuario", reg["333"].get("username") == "sharon")
+
+    # 14c. Botón de capacitación viejo (paso 99) se limita al paso 12.
+    upd, m = query_update(_u777, "train:next:99")
+    await H.train_callback(upd, ctx)
+    check("paso 99 muestra el paso 12", any("12 de 12" in e for e in m.edits))
+    check("paso 99 se guarda como 11", _get_step(777) == 11)
+
+    # 14d. Botón de puesto viejo (de otra empresa) se rechaza.
+    upd, m = msg_update(_u444, "/ficha")
+    state = await H.ficha_start(upd, ctx)
+    for fn, text, expected in [
+        (H.ficha_nombre, "Pedro Ruiz Díaz", H.FICHA_EDAD),
+        (H.ficha_edad, "24", H.FICHA_TELEFONO),
+        (H.ficha_telefono, "8111111111", H.FICHA_COLONIA),
+    ]:
+        upd, m = msg_update(_u444, text)
+        state = await fn(upd, ctx)
+    upd, m = msg_update(_u444, "Villas del Arco")
+    state = await H.ficha_colonia(upd, ctx)
+    upd, m = query_update(_u444, "ficha:empresa:CEDIS")
+    state = await H.ficha_empresa_callback(upd, ctx)
+    upd, m = query_update(_u444, "ficha:puesto:Montacarguista HS")
+    state = await H.ficha_puesto_callback(upd, ctx)
+    check("puesto de PCN en ficha CEDIS se queda en PUESTO", state == H.FICHA_PUESTO)
+    check("puesto viejo avisa que no es de CEDIS", any("no es de CEDIS" in e for e in m.edits))
+    check("puesto viejo no se guarda", ctx.user_data["ficha"].get("puesto") in (None, ""))
+    upd, m = query_update(_u444, "ficha:puesto:Picker")
+    state = await H.ficha_puesto_callback(upd, ctx)
+    check("puesto correcto avanza a FECHA", state == H.FICHA_FECHA)
+    upd, m = msg_update(_u444, "/cancelar")
+    await H.cmd_cancelar(upd, ctx)
+
+    # 14e. Botón de punto viejo se rechaza en PCN y en CEDIS.
+    # PCN: "confirm" es de CEDIS, no vale; luego AutoZone sí.
+    upd, m = msg_update(_u444, "/ficha")
+    await H.ficha_start(upd, ctx)
+    for fn, text in [
+        (H.ficha_nombre, "Pedro Ruiz Díaz"),
+        (H.ficha_edad, "24"),
+        (H.ficha_telefono, "8111111111"),
+    ]:
+        upd, m = msg_update(_u444, text)
+        await fn(upd, ctx)
+    upd, m = msg_update(_u444, "Apodaca Centro")
+    await H.ficha_colonia(upd, ctx)
+    upd, m = query_update(_u444, "ficha:empresa:PCN")
+    await H.ficha_empresa_callback(upd, ctx)
+    upd, m = query_update(_u444, "ficha:puesto:Ayudante General")
+    await H.ficha_puesto_callback(upd, ctx)
+    upd, m = msg_update(_u444, "03/12")
+    await H.ficha_fecha(upd, ctx)
+    upd, m = query_update(_u444, "ficha:hora:9:00")
+    state = await H.ficha_hora_callback(upd, ctx)
+    check("ficha PCN llega a PUNTO", state == H.FICHA_PUNTO)
+    upd, m = query_update(_u444, "ficha:punto:confirm")
+    state = await H.ficha_punto_callback(upd, ctx)
+    check("punto confirm viejo en PCN se queda en PUNTO", state == H.FICHA_PUNTO)
+    check("punto viejo no deja punto en PCN", ctx.user_data["ficha"].get("punto") in (None, ""))
+    upd, m = query_update(_u444, "ficha:punto:autozone")
+    state = await H.ficha_punto_callback(upd, ctx)
+    check("AutoZone en PCN avanza a LIDER", state == H.FICHA_LIDER)
+    upd, m = msg_update(_u444, "no")
+    await H.ficha_lider(upd, ctx)
+    upd, m = query_update(_u444, "ficha:confirm")
+    state = await H.ficha_confirm_callback(upd, ctx)
+    check("ficha PCN tras punto viejo termina", state == -1)
+    fichas = json.load(open(config.FICHAS_FILE))
+    check("ficha PCN guardada en AutoZone", fichas[-1]["punto"] == "AutoZone del centro de Apodaca")
+
+    # CEDIS: "autozone" es de PCN/NIDEC/PIASA, no vale; luego confirm sí.
+    upd, m = msg_update(_u444, "/ficha")
+    await H.ficha_start(upd, ctx)
+    for fn, text in [
+        (H.ficha_nombre, "Laura Gómez Pérez"),
+        (H.ficha_edad, "27"),
+        (H.ficha_telefono, "8122222222"),
+    ]:
+        upd, m = msg_update(_u444, text)
+        await fn(upd, ctx)
+    upd, m = msg_update(_u444, "Villas del Arco")
+    await H.ficha_colonia(upd, ctx)
+    upd, m = query_update(_u444, "ficha:empresa:CEDIS")
+    await H.ficha_empresa_callback(upd, ctx)
+    upd, m = query_update(_u444, "ficha:puesto:Picker")
+    await H.ficha_puesto_callback(upd, ctx)
+    upd, m = msg_update(_u444, "03/12")
+    state = await H.ficha_fecha(upd, ctx)
+    check("ficha CEDIS llega a PUNTO con sugerencia", state == H.FICHA_PUNTO)
+    upd, m = query_update(_u444, "ficha:punto:autozone")
+    state = await H.ficha_punto_callback(upd, ctx)
+    check("AutoZone viejo en CEDIS se queda en PUNTO", state == H.FICHA_PUNTO)
+    check("AutoZone viejo no se guarda como punto CEDIS", ctx.user_data["ficha"].get("punto") in (None, ""))
+    upd, m = query_update(_u444, "ficha:punto:confirm")
+    state = await H.ficha_punto_callback(upd, ctx)
+    check("confirm en CEDIS guarda punto y hora y avanza a LIDER", state == H.FICHA_LIDER
+          and ctx.user_data["ficha"].get("punto") == "Villas del Arco (guardería, costado de bodega)"
+          and ctx.user_data["ficha"].get("hora") == "9:30 a. m.")
+    upd, m = msg_update(_u444, "/cancelar")
+    await H.cmd_cancelar(upd, ctx)
+
+    # 14f. Punto rechazado no queda en el borrador: tras "otro", el
+    # punto escrito a mano pide su propia hora (no hereda la cita de
+    # la sugerencia) y retomar la ficha vuelve a pedir el punto.
+    upd, m = msg_update(_u444, "/ficha")
+    await H.ficha_start(upd, ctx)
+    for fn, text in [
+        (H.ficha_nombre, "Sofía Hernández Luna"),
+        (H.ficha_edad, "22"),
+        (H.ficha_telefono, "8133333333"),
+    ]:
+        upd, m = msg_update(_u444, text)
+        await fn(upd, ctx)
+    upd, m = msg_update(_u444, "Villas del Arco")
+    await H.ficha_colonia(upd, ctx)
+    upd, m = query_update(_u444, "ficha:empresa:CEDIS")
+    await H.ficha_empresa_callback(upd, ctx)
+    upd, m = query_update(_u444, "ficha:puesto:Picker")
+    await H.ficha_puesto_callback(upd, ctx)
+    upd, m = msg_update(_u444, "03/12")
+    await H.ficha_fecha(upd, ctx)
+    upd, m = query_update(_u444, "ficha:punto:otro")
+    state = await H.ficha_punto_callback(upd, ctx)
+    check("otro punto pide escribirlo", state == H.FICHA_PUNTO)
+    check("punto rechazado no queda en el borrador", _load_draft(444).get("punto") in (None, ""))
+    upd, m = msg_update(_u444, "Real del Sol")
+    state = await H.ficha_punto_text(upd, ctx)
+    check("punto distinto a la sugerencia pide hora manual", state == H.FICHA_HORA_MANUAL)
+    check("punto distinto no hereda la hora sugerida", ctx.user_data["ficha"].get("hora") in (None, ""))
+    upd, m = msg_update(_u444, "7:25")
+    state = await H.ficha_hora_manual(upd, ctx)
+    check("hora manual avanza a LIDER", state == H.FICHA_LIDER)
+    upd, m = msg_update(_u444, "Nidia")
+    await H.ficha_lider(upd, ctx)
+    upd, m = query_update(_u444, "ficha:confirm")
+    state = await H.ficha_confirm_callback(upd, ctx)
+    check("ficha con punto manual termina", state == -1)
+    fichas = json.load(open(config.FICHAS_FILE))
+    check("ficha guardada con punto y hora manuales", fichas[-1]["punto"] == "Real del Sol"
+          and fichas[-1]["hora"] == "7:25 a. m.")
+
+    # Retomar tras abandonar en "otro": vuelve a pedir el punto.
+    upd, m = msg_update(_u555, "/ficha")
+    await H.ficha_start(upd, ctx)
+    for fn, text in [
+        (H.ficha_nombre, "Diego Torres Ruiz"),
+        (H.ficha_edad, "29"),
+        (H.ficha_telefono, "8144444444"),
+    ]:
+        upd, m = msg_update(_u555, text)
+        await fn(upd, ctx)
+    upd, m = msg_update(_u555, "Villas del Arco")
+    await H.ficha_colonia(upd, ctx)
+    upd, m = query_update(_u555, "ficha:empresa:CEDIS")
+    await H.ficha_empresa_callback(upd, ctx)
+    upd, m = query_update(_u555, "ficha:puesto:Picker")
+    await H.ficha_puesto_callback(upd, ctx)
+    upd, m = msg_update(_u555, "03/12")
+    await H.ficha_fecha(upd, ctx)
+    upd, m = query_update(_u555, "ficha:punto:otro")
+    await H.ficha_punto_callback(upd, ctx)
+    # Abandona sin cancelar: /ficha retoma desde el punto.
+    upd, m = msg_update(_u555, "/ficha")
+    state = await H.ficha_start(upd, ctx)
+    check("retomar tras otro vuelve a PUNTO", state == H.FICHA_PUNTO)
+    check("retomar tras otro vuelve a sugerir", any("Villas del Arco" in r for r in m.replies))
+    _clear_draft(555)
+
+    # Punto escrito igual a la sugerencia conserva su hora.
+    upd, m = msg_update(_u444, "/ficha")
+    await H.ficha_start(upd, ctx)
+    for fn, text in [
+        (H.ficha_nombre, "Karla Méndez Soto"),
+        (H.ficha_edad, "21"),
+        (H.ficha_telefono, "8155555555"),
+    ]:
+        upd, m = msg_update(_u444, text)
+        await fn(upd, ctx)
+    upd, m = msg_update(_u444, "Villas del Arco")
+    await H.ficha_colonia(upd, ctx)
+    upd, m = query_update(_u444, "ficha:empresa:CEDIS")
+    await H.ficha_empresa_callback(upd, ctx)
+    upd, m = query_update(_u444, "ficha:puesto:Picker")
+    await H.ficha_puesto_callback(upd, ctx)
+    upd, m = msg_update(_u444, "03/12")
+    await H.ficha_fecha(upd, ctx)
+    upd, m = msg_update(_u444, "Villas del Arco")
+    state = await H.ficha_punto_text(upd, ctx)
+    check("punto igual a la sugerencia conserva la hora", state == H.FICHA_LIDER
+          and ctx.user_data["ficha"].get("hora") == "9:30 a. m.")
+    upd, m = msg_update(_u444, "/cancelar")
+    await H.cmd_cancelar(upd, ctx)
+
+    # 14g. Confirmar una ficha incompleta no la manda: retoma el dato.
+    _fichas_antes = len(json.load(open(config.FICHAS_FILE)))
+    bot.sent.clear()
+    ctx.user_data["ficha"] = {
+        "fecha": "03/12", "nombre": "Incompleto Prueba",
+        "edad": "25", "telefono": "8166666666",
+        "colonia": "Villas del Arco", "empresa": "CEDIS Salinas",
+        "puesto": "Picker", "reclutador": "Test2", "lider": "Nidia",
+    }
+    upd, m = query_update(_u444, "ficha:confirm")
+    state = await H.ficha_confirm_callback(upd, ctx)
+    check("confirm incompleto retoma en PUNTO", state == H.FICHA_PUNTO)
+    check("confirm incompleto avisa que falta un dato", any("Te falta un dato" in e for e in m.edits))
+    check("confirm incompleto no guarda ficha", len(json.load(open(config.FICHAS_FILE))) == _fichas_antes)
+    check("confirm incompleto no avisa a Santiago", bot.sent == [])
+    upd, m = msg_update(_u444, "/cancelar")
+    await H.cmd_cancelar(upd, ctx)
+
+    # 14h. /cancelar en grupo no publica nada.
+    upd, m = msg_update(_u444, "/cancelar", "group")
+    state = await H.cmd_cancelar(upd, ctx)
+    check("/cancelar en grupo no responde", m.replies == [] and state == -1)
+
+    # 14i. Botones de menú y de capacitación de desconocidos se rechazan.
+    # (222 ya no es desconocido: la sección 11 lo registró como Yuvitza.)
+    _nadie = FakeUser(9999, "Desconocido", "nadie")
+    upd, m = query_update(_nadie, "menu:cap")
+    await H.menu_callback(upd, ctx)
+    check("menú de desconocido se rechaza", any("solo para el equipo" in r for r in m.replies))
+    upd, m = query_update(_nadie, "train:next:5")
+    await H.train_callback(upd, ctx)
+    check("capacitación de desconocido se rechaza", any("solo para el equipo" in e for e in m.edits))
+    check("capacitación de desconocido no crea registro", "9999" not in json.load(open(config.RECRUITERS_FILE)))
+    upd, m = query_update(_nadie, "train:done")
+    await H.train_callback(upd, ctx)
+    check("terminar de desconocido no avisa a Santiago", bot.sent == [])
+
+    # 14j. La fecha de fin de capacitación es en CDMX, no en UTC.
+    check(
+        "hoy CDMX de 01:30 UTC es el día anterior",
+        H._hoy_cdmx_iso(_dt.datetime(2026, 12, 2, 1, 30, tzinfo=_dt.timezone.utc)) == "2026-12-01",
+    )
+    check(
+        "hoy CDMX de 07:30 UTC es el mismo día",
+        H._hoy_cdmx_iso(_dt.datetime(2026, 12, 2, 7, 30, tzinfo=_dt.timezone.utc)) == "2026-12-02",
+    )
+    _orig_hoy = H._hoy_cdmx_iso
+    H._hoy_cdmx_iso = lambda now=None: "2026-12-01"
+    try:
+        upd, m = query_update(_u777, "train:next:11")
+        await H.train_callback(upd, ctx)
+        upd, m = query_update(_u777, "train:done")
+        await H.train_callback(upd, ctx)
+    finally:
+        H._hoy_cdmx_iso = _orig_hoy
+    recs = json.load(open(config.RECRUITERS_FILE))
+    check("fin de capacitación guarda fecha CDMX", recs["777"].get("capacitacion_en") == "2026-12-01")
+
+    # 14k. Doble toque en "Mandar" no duplica la ficha ni el aviso.
+    upd, m = msg_update(_u444, "/ficha")
+    await H.ficha_start(upd, ctx)
+    for fn, text in [
+        (H.ficha_nombre, "Doble Toque Prueba"),
+        (H.ficha_edad, "23"),
+        (H.ficha_telefono, "8177777777"),
+    ]:
+        upd, m = msg_update(_u444, text)
+        await fn(upd, ctx)
+    upd, m = msg_update(_u444, "Apodaca Centro")
+    await H.ficha_colonia(upd, ctx)
+    upd, m = query_update(_u444, "ficha:empresa:PCN")
+    await H.ficha_empresa_callback(upd, ctx)
+    upd, m = query_update(_u444, "ficha:puesto:Ayudante General")
+    await H.ficha_puesto_callback(upd, ctx)
+    upd, m = msg_update(_u444, "03/12")
+    await H.ficha_fecha(upd, ctx)
+    upd, m = query_update(_u444, "ficha:hora:9:00")
+    await H.ficha_hora_callback(upd, ctx)
+    upd, m = query_update(_u444, "ficha:punto:autozone")
+    await H.ficha_punto_callback(upd, ctx)
+    upd, m = msg_update(_u444, "no")
+    await H.ficha_lider(upd, ctx)
+    _fichas_antes = len(json.load(open(config.FICHAS_FILE)))
+    bot.sent.clear()
+    _upd1, _m1 = query_update(_u444, "ficha:confirm")
+    _upd2, _m2 = query_update(_u444, "ficha:confirm")
+    await asyncio.gather(
+        H.ficha_confirm_callback(_upd1, ctx),
+        H.ficha_confirm_callback(_upd2, ctx),
+    )
+    _fichas_despues = json.load(open(config.FICHAS_FILE))
+    check("doble toque guarda una sola ficha", len(_fichas_despues) == _fichas_antes + 1)
+    check("doble toque avisa una sola vez a Santiago", sum(
+        1 for c, t in bot.sent
+        if c == 999 and "Doble Toque Prueba" in t
+    ) == 1)
 
     print()
     if FAILURES:
