@@ -6,6 +6,8 @@ services:
     buildCommand: pip install -r requirements.txt
     startCommand: python bot.py
     envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
       - key: RUN_MODE
         value: webhook
       - key: TELEGRAM_BOT_TOKEN
