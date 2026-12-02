@@ -168,19 +168,57 @@ async def main():
         c == 999 and "Maribel Guerrero Reyes" in t for c, t in bot.sent
     ))
 
-    # 5. Capacitación: paso 1 trae comisiones del reclutador
+    # 5. Capacitación: 12 pasos del protocolo; el paso 12 trae el pago
     upd, m = msg_update(user, "/capacitacion")
     await H.cmd_capacitacion(upd, ctx)
-    check("capacitación paso 1 trae $540", any("$540" in r for r in m.replies))
+    check("capacitación paso 1 es publicar", any("Haz tus publicaciones" in r for r in m.replies))
     check("capacitación paso 1 sin $1,500", all("$1,500" not in r for r in m.replies))
+    check("capacitación paso 1 no publica el bot", any("no publico" in r.lower() for r in m.replies))
     upd, m = query_update(user, "train:next:2")
     await H.train_callback(upd, ctx)
-    check("capacitación avanza al paso 3 (NIDEC)", any("NIDEC" in e for e in m.edits))
-    check("NIDEC marca experiencia sin confirmar", any("SIN CONFIRMAR" in e for e in m.edits))
+    check("capacitación avanza al paso 3", any("Publica de forma inteligente" in e for e in m.edits))
+    upd, m = query_update(user, "train:next:11")
+    await H.train_callback(upd, ctx)
+    check("capacitación paso 12 trae pago domingo", any("domingo" in e.lower() for e in m.edits))
+    check("capacitación paso 12 trae $540", any("$540" in e for e in m.edits))
+    check("capacitación paso 12 trae CEDIS $500", any("$500" in e for e in m.edits))
     upd, m = query_update(user, "train:done")
     await H.train_callback(upd, ctx)
     recs = json.load(open(config.RECRUITERS_FILE))
     check("capacitación marcada completa", recs["111"].get("capacitacion") == "completa")
+
+    # 5b. Vacantes: menú con botón y una página por empresa
+    kb = H.main_menu_keyboard()
+    check("menú trae Ver vacantes", any(
+        b.callback_data == "menu:vac"
+        for row in kb.inline_keyboard for b in row
+    ))
+    upd, m = query_update(user, "menu:vac")
+    await H.menu_callback(upd, ctx)
+    check("botón Ver vacantes abre lista", any("¿De cuál quieres ver" in e for e in m.edits))
+    upd, m = msg_update(user, "/vacantes")
+    await H.cmd_vacantes(upd, ctx)
+    check("vacantes muestra lista", any("¿De cuál quieres ver" in r for r in m.replies))
+    upd, m = query_update(user, "company:CEDIS")
+    await H.vacantes_callback(upd, ctx)
+    check("página CEDIS trae Santander", any("Santander" in e for e in m.edits))
+    check("página CEDIS trae $472.95", any("$472.95" in e for e in m.edits))
+    upd, m = query_update(user, "company:PIASA")
+    await H.vacantes_callback(upd, ctx)
+    check("página PIASA trae Banamex", any("Banamex" in e for e in m.edits))
+    check("página PIASA trae desfasada", any("desfasada" in e for e in m.edits))
+    check("página PIASA no trae punto", all("AutoZone" not in e for e in m.edits))
+    upd, m = query_update(user, "company:PCN")
+    await H.vacantes_callback(upd, ctx)
+    check("página PCN trae aguinaldo", any("Aguinaldo 30 días" in e for e in m.edits))
+    check("página PCN nómina se confirma", any("se confirma con el coordinador" in e for e in m.edits))
+    upd, m = query_update(user, "company:NIDEC")
+    await H.vacantes_callback(upd, ctx)
+    check("página NIDEC trae HSBC", any("HSBC" in e for e in m.edits))
+    check("página NIDEC experiencia sin confirmar", any("SIN CONFIRMAR" in e for e in m.edits))
+    upd, m = query_update(user, "vac:list")
+    await H.vacantes_callback(upd, ctx)
+    check("volver a lista de vacantes", any("¿De cuál quieres ver" in e for e in m.edits))
 
     # 6. Ficha completa de punta a punta
     bot.sent.clear()

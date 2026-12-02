@@ -78,7 +78,12 @@ check("ficha sin líder muestra guion", "Líder: —" in format_ficha({"lider": 
 # --- Seguridad de contenido: lo que ven los reclutadores ---
 # 1) Nunca el nombre prohibido en textos visibles.
 # 2) Nunca la cifra de NIDEC que recibe Santiago ($1,500) en textos del bot.
-# 3) Las cifras del reclutador sí están: PCN $540/$600/$720/$840, NIDEC $900.
+# 3) Las cifras del reclutador sí están: PCN $540/$600/$720/$840, NIDEC $900,
+#    CEDIS $500, PIASA $500.
+# 4) Nunca nombres de rutas ni puntos de reclutamiento: esos se confirman
+#    con Santiago. El punto de reunión para entrevistas de PCN/NIDEC
+#    (AutoZone) sí está permitido: es punto fijo de entrevista, no de
+#    reclutamiento, y la ficha depende de él.
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VISIBLE_FILES = [
     os.path.join(BASE, "texts.py"),
@@ -89,6 +94,19 @@ blob = ""
 for path in VISIBLE_FILES:
     with open(path, encoding="utf-8") as f:
         blob += f.read() + "\n"
+
+# Nombres de puntos de reclutamiento CEDIS y de rutas NIDEC/PIASA: jamás
+# deben aparecer en textos del bot.
+FORBIDDEN_PLACES = [
+    "Pueblo Nuevo", "Valle Santa Elena", "Santa Clara", "Real de Palmas",
+    "Real San Pedro", "Villas de Alcalá", "Paseo del Roble", "Real del Sol",
+    "Ciénega Centro", "Bella Vista", "Ruiseñor", "Pilares",
+    "Valle del Norte", "Bosques de los Nogales", "Jaral", "Villas del Arco",
+    "Tréboles", "Paseo Las Flores", "Cantoral", "San Isidro", "Agua Fría",
+    "Artemio Treviño", "Rincón de las Fuentes", "Triana",
+    "Residencial Apodaca", "Lomas de San Martín",
+    "Guadalupe–Apodaca", "Palmas–Sta. Elena", "Colinas",
+]
 
 check(
     "sin nombre prohibido en textos visibles",
@@ -101,10 +119,87 @@ check(
 check("capacitación trae PCN $540", "$540" in blob)
 check("capacitación trae PCN $840", "$840" in blob)
 check("capacitación trae NIDEC $900 reclutador", "$900 por candidato" in blob)
+check("capacitación trae CEDIS $500", "$500 fijo por candidato" in blob)
 check("capacitación trae bono $1,200", "$1,200" in blob)
 check("experiencia NIDEC marcada sin confirmar", "SIN CONFIRMAR" in blob)
 check("punto AutoZone presente", "AutoZone del centro de Apodaca" in blob)
 check("sin MASTERBOT para candidatos", "MASTERBOT" not in blob)
+check(
+    "sin nombres de rutas/puntos en textos visibles",
+    not any(p in blob for p in FORBIDDEN_PLACES),
+)
+
+# --- Capacitación: 12 pasos del protocolo Human Element ---
+from texts import COMPANY_PAGES, TRAINING_STEPS  # noqa: E402
+
+check("12 pasos de capacitación", len(TRAINING_STEPS) == 12)
+check(
+    "paso 1 es hacer publicaciones",
+    "Haz tus publicaciones" in TRAINING_STEPS[0]["title"],
+)
+check("paso 2 es unirse a grupos", "Únete a 10 grupos" in TRAINING_STEPS[1]["title"])
+check("paso 5 valida INE", "INE" in TRAINING_STEPS[4]["text"])
+check(
+    "paso 5 no lista puntos",
+    not any(p in TRAINING_STEPS[4]["text"] for p in FORBIDDEN_PLACES),
+)
+check("paso 8 confirma 20 minutos", "20 minutos" in TRAINING_STEPS[7]["text"])
+check(
+    "paso 9 recuerda Human Element",
+    "Human Element" in TRAINING_STEPS[8]["text"],
+)
+check(
+    "paso 12 paga domingo CEDIS",
+    "domingo" in TRAINING_STEPS[11]["text"].lower(),
+)
+check("paso 12 trae PCN $540", "$540" in TRAINING_STEPS[11]["text"])
+check("paso 12 trae CEDIS $500", "$500" in TRAINING_STEPS[11]["text"])
+check("paso 12 trae PIASA $500", "PIASA: $500" in TRAINING_STEPS[11]["text"])
+check(
+    "paso 1 aclara que el bot no publica",
+    "no publico" in TRAINING_STEPS[0]["text"].lower(),
+)
+
+# --- Páginas por empresa: prestaciones, horarios, nómina ---
+check(
+    "4 páginas de empresa",
+    set(COMPANY_PAGES) == {"PCN", "NIDEC", "CEDIS", "PIASA"},
+)
+check(
+    "PCN trae aguinaldo 30 días",
+    "Aguinaldo 30 días" in COMPANY_PAGES["PCN"]["text"],
+)
+check(
+    "PCN trae horarios 7:00",
+    "7:00 a. m. – 3:00 p. m." in COMPANY_PAGES["PCN"]["text"],
+)
+check(
+    "PCN nómina se confirma con coordinador",
+    "se confirma con el coordinador" in COMPANY_PAGES["PCN"]["text"],
+)
+check("NIDEC trae HSBC", "HSBC" in COMPANY_PAGES["NIDEC"]["text"])
+check(
+    "NIDEC trae semana desfasada",
+    "desfasada" in COMPANY_PAGES["NIDEC"]["text"],
+)
+check("NIDEC trae $2,673", "$2,673" in COMPANY_PAGES["NIDEC"]["text"])
+check("CEDIS trae Santander", "Santander" in COMPANY_PAGES["CEDIS"]["text"])
+check("CEDIS trae $472.95", "$472.95" in COMPANY_PAGES["CEDIS"]["text"])
+check(
+    "CEDIS trae horarios rotativos",
+    "6:00 a. m. – 2:30 p. m." in COMPANY_PAGES["CEDIS"]["text"],
+)
+check("PIASA trae Banamex", "Banamex" in COMPANY_PAGES["PIASA"]["text"])
+check(
+    "PIASA trae semana desfasada",
+    "desfasada" in COMPANY_PAGES["PIASA"]["text"],
+)
+check("PIASA trae $366", "$366" in COMPANY_PAGES["PIASA"]["text"])
+for _name, _page in COMPANY_PAGES.items():
+    check(
+        f"página {_name} sin rutas/puntos",
+        not any(p in _page["text"] for p in FORBIDDEN_PLACES),
+    )
 
 print()
 if FAILURES:
