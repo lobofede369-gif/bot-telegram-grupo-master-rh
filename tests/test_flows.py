@@ -19,6 +19,7 @@ config.REGISTERED_FILE = os.path.join(TMP, "registered.json")
 config.RECRUITERS_FILE = os.path.join(TMP, "recruiters.json")
 config.FICHAS_FILE = os.path.join(TMP, "fichas.json")
 config.DRAFTS_FILE = os.path.join(TMP, "drafts.json")
+config.META_FILE = os.path.join(TMP, "meta.json")
 config.SANTIAGO_TELEGRAM_ID = 999
 config.FABLEAI_API_KEY = "test"
 
@@ -671,6 +672,148 @@ async def main():
         check("webhook pone el update en la cola", _upd.message.text == "hola")
     finally:
         await _client.close()
+
+    # 11. /resumen para Santiago + envío nocturno automático.
+    import datetime as _dt  # noqa: E402
+    from zoneinfo import ZoneInfo as _ZoneInfo  # noqa: E402
+
+    from store import get_meta, save_collection as _save_coll  # noqa: E402
+
+    config.RESUMEN_HOUR = 21
+    _hoy_cdmx = _dt.datetime.now(_ZoneInfo("America/Mexico_City")).date()
+    _hoy_iso = _hoy_cdmx.isoformat()
+    # 15:00 UTC = 09:00 en CDMX, el mismo día.
+    _envio_hoy = f"{_hoy_iso}T15:00:00"
+    save_json(config.REGISTERED_FILE, {
+        "111": {"nombre": "Maribel Guerrero Reyes", "username": "mari_rec"},
+        "222": {"nombre": "Yuvitza Valenzuela", "username": "yuvi"},
+        "333": {"nombre": "Sharon", "username": "sharon"},
+    })
+    save_json(config.RECRUITERS_FILE, {
+        "111": {"nombre": "Maribel Guerrero Reyes", "training_step": 5},
+        "222": {
+            "nombre": "Yuvitza Valenzuela", "training_step": 12,
+            "capacitacion": "completa", "capacitacion_en": _hoy_iso,
+        },
+        "333": {"nombre": "Sharon", "training_step": 0},
+    })
+    save_json(config.FICHAS_FILE, [
+        {
+            "telegram_id": 111, "nombre": "Jesús Emmanuel Medina Rodríguez",
+            "empresa": "CEDIS Salinas", "puesto": "Picker",
+            "hora": "6:40 a. m.", "punto": "Santa Clara (puente)",
+            "reclutador": "Maribel Guerrero Reyes",
+            "enviado_en": _envio_hoy,
+        },
+        {
+            "telegram_id": 111, "nombre": "Ana López García",
+            "empresa": "NIDEC", "puesto": "Ayudante General",
+            "hora": "10:00 a. m.", "punto": "AutoZone del centro de Apodaca",
+            "reclutador": "Maribel Guerrero Reyes",
+            "enviado_en": _envio_hoy,
+        },
+    ])
+    save_json(config.DRAFTS_FILE, {
+        "333": {"nombre": "Rosa Díaz Méndez", "edad": "22",
+                "telefono": "8112345678"},
+    })
+    _save_coll("meta", {})
+    santiago = FakeUser(999, "Santiago", "santiago")
+
+    # 11a. /resumen lo pide Santiago y trae todo el día.
+    bot.sent.clear()
+    upd, m = msg_update(santiago, "/resumen")
+    await H.cmd_resumen(upd, ctx)
+    _res = " ".join(m.replies)
+    check("resumen Santiago trae fichas de hoy", "Jesús Emmanuel Medina Rodríguez" in _res and "Ana López García" in _res)
+    check("resumen Santiago trae capacitación", "Yuvitza" in _res and "terminó la capacitación hoy" in _res and "paso 6 de 12" in _res)
+    check("resumen Santiago trae ficha a medias", "Rosa Díaz Méndez" in _res and "3 de 10" in _res)
+    check("resumen Santiago trae estimado $1,400", "$1,400" in _res and "estimado" in _res)
+
+    # 11b. /resumen de un reclutador se rechaza.
+    upd, m = msg_update(user, "/resumen")
+    await H.cmd_resumen(upd, ctx)
+    check("resumen no-Santiago se rechaza", any("solo para Santiago" in r for r in m.replies))
+
+    # 11c. /resumen de Santiago en grupo se manda a privado.
+    upd, m = msg_update(santiago, "/resumen", "group")
+    await H.cmd_resumen(upd, ctx)
+    check("resumen en grupo se manda a privado", any("en privado" in r for r in m.replies))
+
+    # 11d. Envío nocturno: a las 21:02 se manda una vez y se guarda la fecha.
+    _ahora_2102 = _dt.datetime.combine(
+        _hoy_cdmx, _dt.time(21, 2), tzinfo=_ZoneInfo("America/Mexico_City")
+    )
+    bot.sent.clear()
+    _mandado = await H.maybe_send_nightly_resumen(bot, _ahora_2102)
+    check("resumen nocturno 21:02 se manda", _mandado is True)
+    check("resumen nocturno llega a Santiago", any(
+        c == 999 and "Resumen de hoy" in t for c, t in bot.sent
+    ))
+    check("resumen nocturno trae $1,400", any(
+        c == 999 and "$1,400" in t for c, t in bot.sent
+    ))
+    check(
+        "resumen nocturno guarda la fecha",
+        get_meta("resumen_enviado") == _hoy_iso,
+    )
+    bot.sent.clear()
+    check(
+        "resumen nocturno no se manda dos veces el mismo día",
+        await H.maybe_send_nightly_resumen(bot, _ahora_2102) is False
+        and bot.sent == [],
+    )
+
+    # 11e. Fuera de la ventana (21:10 y 20:00) no se manda.
+    _ahora_2110 = _dt.datetime.combine(
+        _hoy_cdmx, _dt.time(21, 10), tzinfo=_ZoneInfo("America/Mexico_City")
+    )
+    _ahora_2000 = _dt.datetime.combine(
+        _hoy_cdmx, _dt.time(20, 0), tzinfo=_ZoneInfo("America/Mexico_City")
+    )
+    check(
+        "resumen nocturno 21:10 no se manda",
+        await H.maybe_send_nightly_resumen(bot, _ahora_2110) is False,
+    )
+    check(
+        "resumen nocturno 20:00 no se manda",
+        await H.maybe_send_nightly_resumen(bot, _ahora_2000) is False,
+    )
+
+    # 11f. Si el envío falla, no se guarda la fecha y /health sigue 200.
+    _save_coll("meta", {})
+
+    class _RaisingBot:
+        async def send_message(self, *a, **k):
+            raise RuntimeError("Telegram caído (simulado)")
+
+    check(
+        "resumen nocturno con envío fallido devuelve False",
+        await H.maybe_send_nightly_resumen(_RaisingBot(), _ahora_2102) is False,
+    )
+    check(
+        "resumen nocturno fallido no guarda la fecha",
+        get_meta("resumen_enviado") is None,
+    )
+    _orig_maybe = bot_mod.maybe_send_nightly_resumen
+
+    async def _raising_maybe(bot):
+        raise RuntimeError("falla simulada en el resumen")
+
+    bot_mod.maybe_send_nightly_resumen = _raising_maybe
+    _fake2 = _FakeApp()
+    _web_app2 = bot_mod.make_web_app(_fake2)
+    _client2 = TestClient(TestServer(_web_app2))
+    await _client2.start_server()
+    try:
+        _resp = await _client2.get("/health")
+        check(
+            "/health sigue 200 aunque falle el resumen",
+            _resp.status == 200 and (await _resp.text()) == "ok",
+        )
+    finally:
+        bot_mod.maybe_send_nightly_resumen = _orig_maybe
+        await _client2.close()
 
     print()
     if FAILURES:

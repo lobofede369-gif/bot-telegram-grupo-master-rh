@@ -437,13 +437,16 @@ check("sin dato: colonia inventada CEDIS", not tiene_dato_ruta("CEDIS", "¿hay r
 # --- Memoria: dinero, avance, borrador (memory.py) ---
 import datetime as _dt  # noqa: E402
 from memory import (  # noqa: E402
+    count_draft_fields,
     draft_summary,
     es_pregunta_avance,
     estimate_money,
+    ficha_fecha_cdmx,
     next_missing_field,
     pcn_tier_rate,
     texto_avance,
     texto_dinero,
+    texto_resumen,
     week_start,
 )
 
@@ -582,6 +585,109 @@ check(
     and "edad (20)" in draft_summary({"nombre": "Ana", "edad": "20"}),
 )
 
+# --- Resumen para Santiago (texto_resumen) ---
+check(
+    "fecha ficha 02:00 UTC es 30 nov en CDMX",
+    ficha_fecha_cdmx({"enviado_en": "2026-12-01T02:00:00"})
+    == _dt.date(2026, 11, 30),
+)
+check(
+    "fecha ficha 15:00 UTC es 1 dic en CDMX",
+    ficha_fecha_cdmx({"enviado_en": "2026-12-01T15:00:00"})
+    == _dt.date(2026, 12, 1),
+)
+check(
+    "fecha ficha con zona se convierte igual",
+    ficha_fecha_cdmx({"enviado_en": "2026-12-01T15:00:00+00:00"})
+    == _dt.date(2026, 12, 1),
+)
+check(
+    "fecha ficha inválida es None",
+    ficha_fecha_cdmx({"enviado_en": "basura"}) is None
+    and ficha_fecha_cdmx({}) is None,
+)
+check(
+    "borrador con nombre+edad lleva 2 de 10",
+    count_draft_fields({"nombre": "Ana", "edad": "20"}) == 2,
+)
+check("borrador vacío lleva 0", count_draft_fields({}) == 0)
+
+_HOY = _dt.date(2026, 12, 1)  # martes; semana sáb 28 nov – vie 4 dic
+_RES_FICHAS = [
+    {
+        "telegram_id": 111, "nombre": "Jesús Emmanuel Medina Rodríguez",
+        "empresa": "CEDIS Salinas", "puesto": "Picker",
+        "hora": "6:40 a. m.", "punto": "Santa Clara (puente)",
+        "reclutador": "Maribel Guerrero Reyes",
+        "enviado_en": "2026-12-01T15:00:00",
+    },
+    {
+        "telegram_id": 111, "nombre": "Ana López García",
+        "empresa": "NIDEC", "puesto": "Ayudante General",
+        "hora": "10:00 a. m.", "punto": "AutoZone del centro de Apodaca",
+        "reclutador": "Maribel Guerrero Reyes",
+        "enviado_en": "2026-12-01T16:30:00",
+    },
+    {
+        # Semana anterior: no es de hoy ni de esta semana.
+        "telegram_id": 111, "nombre": "Candidata Vieja",
+        "empresa": "CEDIS Salinas", "puesto": "Picker",
+        "hora": "6:40 a. m.", "punto": "Santa Clara (puente)",
+        "reclutador": "Maribel Guerrero Reyes",
+        "enviado_en": "2026-11-20T15:00:00",
+    },
+]
+_RES_RECS = {
+    "111": {"nombre": "Maribel Guerrero Reyes", "training_step": 5},
+    "222": {
+        "nombre": "Yuvitza Valenzuela", "training_step": 12,
+        "capacitacion": "completa", "capacitacion_en": "2026-12-01",
+    },
+    "333": {"nombre": "Sharon", "training_step": 0},
+}
+_RES_DRAFTS = {
+    "333": {"nombre": "Rosa Díaz Méndez", "edad": "22",
+            "telefono": "8112345678"},
+}
+_res = texto_resumen(_RES_FICHAS, _RES_RECS, {}, _RES_DRAFTS, _HOY)
+check(
+    "resumen trae fecha en español",
+    "martes 1 de diciembre" in _res,
+)
+check(
+    "resumen trae a la reclutadora y sus 2 fichas de hoy",
+    "Maribel" in _res
+    and "Jesús Emmanuel Medina Rodríguez" in _res
+    and "Ana López García" in _res
+    and "CEDIS Salinas" in _res
+    and "NIDEC" in _res,
+)
+check(
+    "resumen no trae la ficha de la semana pasada",
+    "Candidata Vieja" not in _res,
+)
+check(
+    "resumen trae capacitación terminada hoy",
+    "Yuvitza" in _res and "terminó la capacitación hoy" in _res,
+)
+check(
+    "resumen trae paso 6 de 12 a medias",
+    "Maribel" in _res and "paso 6 de 12" in _res,
+)
+check(
+    "resumen trae ficha a medias con 3 de 10",
+    "Rosa Díaz Méndez" in _res and "3 de 10" in _res,
+)
+check(
+    "resumen trae estimado $1,400 (CEDIS $500 + NIDEC $900)",
+    "$1,400" in _res and "estimado" in _res,
+)
+check(
+    "resumen día vacío dice no hubo movimiento",
+    "no hubo movimiento"
+    in texto_resumen([], {}, {}, {}, _HOY),
+)
+
 # --- Backend: JSON local por defecto + Supabase simulado + respaldo ---
 import tempfile  # noqa: E402
 
@@ -606,6 +712,7 @@ _config.REGISTERED_FILE = os.path.join(_TMP, "registered.json")
 _config.RECRUITERS_FILE = os.path.join(_TMP, "recruiters.json")
 _config.FICHAS_FILE = os.path.join(_TMP, "fichas.json")
 _config.DRAFTS_FILE = os.path.join(_TMP, "drafts.json")
+_config.META_FILE = os.path.join(_TMP, "meta.json")
 _store.reset_backend()
 _store.save_collection("registered", {"111": {"nombre": "Mari"}})
 check(
@@ -623,6 +730,12 @@ _store.set_training_step(111, 5)
 check(
     "JSON local guarda paso de capacitación",
     _store.get_training_step(111) == 5,
+)
+check("meta vacía es None", _store.get_meta("resumen_enviado") is None)
+_store.set_meta("resumen_enviado", "2026-12-01")
+check(
+    "JSON local guarda y carga meta",
+    _store.get_meta("resumen_enviado") == "2026-12-01",
 )
 
 import httpx as _httpx  # noqa: E402
@@ -646,6 +759,10 @@ def _mock_supabase(request):
     if request.method == "GET" and path == "/rest/v1/ficha_drafts":
         return _httpx.Response(200, json=[{
             "telegram_id": "111", "draft": {"nombre": "Ana"},
+        }])
+    if request.method == "GET" and path == "/rest/v1/meta":
+        return _httpx.Response(200, json=[{
+            "clave": "resumen_enviado", "valor": "2026-12-01",
         }])
     if request.method in ("POST", "DELETE"):
         return _httpx.Response(200, json=[])
@@ -676,6 +793,16 @@ check(
 check(
     "Supabase carga borradores",
     _sb.load("drafts") == {"111": {"nombre": "Ana"}},
+)
+check(
+    "Supabase carga meta como dict clave->valor",
+    _sb.load("meta") == {"resumen_enviado": {"valor": "2026-12-01"}},
+)
+_calls.clear()
+_sb.save("meta", {"resumen_enviado": {"valor": "2026-12-01"}})
+check(
+    "Supabase guarda meta con upsert",
+    any(m == "POST" and "/rest/v1/meta" in u for m, u, _c in _calls),
 )
 _calls.clear()
 _sb.save("drafts", {"111": {"nombre": "Ana", "edad": "20"}})
@@ -714,7 +841,8 @@ check(
 )
 
 # routes.py y bot.py (archivos nuevos/cambiados) sin lo prohibido.
-for _f in ["routes.py", "bot.py", "memory.py", "store.py"]:
+for _f in ["routes.py", "bot.py", "memory.py", "store.py", "handlers.py",
+           "config.py"]:
     with open(os.path.join(BASE, _f), encoding="utf-8") as _fh:
         _src = _fh.read()
     check(f"{_f} sin orlando", "orlando" not in _src.lower())
@@ -735,6 +863,10 @@ check(
             "create table if not exists ficha_drafts",
         ]
     ),
+)
+check(
+    "supabase_schema.sql trae tabla meta",
+    "create table if not exists meta" in _sql,
 )
 check(
     "supabase_schema.sql trae training_step",
