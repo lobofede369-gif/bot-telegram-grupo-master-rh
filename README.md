@@ -16,8 +16,9 @@ de 2026.
    (NIDEC, DALTILE), Human Element (CEDIS, ASPEN), JS Service (Brembo,
    Indalum), HUNTER7 (Lenovo, ALCO) y Connect.hr (Panduit), con sueldo,
    turno, requisitos, prestaciones, cita y pago al reclutador. Botón
-   «¿Qué empresa le ofrezco?» según edad/escolaridad/turno/colonia y
-   ficha automática desde cada empresa. PCN/PIASA ya no son activas.
+   «¿Qué empresa le ofrezco?» con 4 preguntas con botones
+   (edad/escolaridad/turno/zona, o escribir edad/colonia exacta) y
+   ficha automática desde cada empresa y desde la recomendación. PCN/PIASA ya no son activas.
 3. **Responde dudas** del equipo (vacantes, sueldos, comisiones) con
    Claude Sonnet 5.5 vía FableAI, usando solo la guía oficial y las
    páginas de vacantes. Si un dato no está en la guía, lo dice y no
@@ -29,7 +30,8 @@ de 2026.
    por uno. Guarda los datos en `data/recruiters.json` y avisa a Santiago
    por Telegram para la nómina.
 5. **Recibe fichas de candidatos del reclutador**: formulario de 10 datos
-   (incluye edad) y la ficha completa se la manda a Santiago por Telegram.
+   uno por uno con ejemplos, botón Volver en cada paso y resumen final
+   con Confirmar/Corregir un dato antes de enviarla a Santiago.
    Para CEDIS, el bot sugiere automáticamente el punto de reclutamiento
    más cercano según la colonia del candidato, con su hora de cita (10
    minutos antes de la salida) y su recorrido; si la colonia tiene una
@@ -170,7 +172,7 @@ propia clave como variable de entorno:
    @userinfobot) y te lo mandan por WhatsApp.
 2. Tú le escribes al bot: `/registrar <id> <nombre>`.
    Ejemplo: `/registrar 123456789 Maribel Guerrero Reyes`
-3. El reclutador abre el bot, toca **📝 Registrarme** y deja nombre,
+3. El reclutador abre el bot, escribe **/registrarme** y deja nombre,
    cuenta o CLABE y ciudad. Tú recibes el aviso con los 3 datos.
 
 ### 6. El grupo de Telegram
@@ -202,7 +204,7 @@ propia clave como variable de entorno:
 |---|---|---|
 | `/start` | todos | Menú principal (o aviso de no registrado) |
 | `/capacitacion` | registrado | Inducción en 12 pasos con botones |
-| `/vacantes` | registrado | Una página por empresa (PCN, NIDEC, CEDIS, PIASA) |
+| `/vacantes` | registrado | Las 9 empresas por agencia, tarjeta corta con botón Hacer ficha |
 | `/ficha` | registrado | Ficha de candidato en 10 preguntas |
 | `/avance` | registrado | Tu capacitación, tus fichas y cuánto llevas ganado |
 | `/registrarme` | registrado | Registro para nómina (3 datos) |
@@ -212,9 +214,10 @@ propia clave como variable de entorno:
 | `/ayuda` | registrado | Qué hace el bot + ejemplos de preguntas |
 | `/cancelar` | en conversación | Cancela lo que estés haciendo |
 
-En el chat privado siempre hay un **teclado de botones** abajo
-(📋 Nueva ficha, 🎓 Capacitación, 🏭 Vacantes, 📊 Mi avance,
-❓ Ayuda; Santiago ve además 📄 Resumen): no hace falta acordarse de
+En el chat privado siempre hay un **teclado de botones** abajo, simple
+y en este orden: 🏭 Vacantes, 📋 Nueva ficha, 🤔 ¿Qué empresa le
+ofrezco?, 📊 Mi avance, ❓ Ayuda y 🎓 Capacitación (Santiago ve además
+📊 Resumen del día): no hace falta acordarse de
 ningún comando. También se puede escribir normal: "quiero hacer una
 ficha", "quiero capacitarme", "qué vacantes hay", "cuánto llevo
 ganado" o "ayuda" arrancan el flujo. Las preguntas de verdad

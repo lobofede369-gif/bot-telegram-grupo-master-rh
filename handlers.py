@@ -85,8 +85,9 @@ from validation import (
     FICHA_LIDER,
     FICHA_CONFIRMAR,
     FICHA_HORA_MANUAL,
-) = range(4, 16)
-(REC_EDAD, REC_ESCOLARIDAD, REC_TURNO, REC_COLONIA) = range(16, 20)
+    FICHA_CORREGIR,
+) = range(4, 17)
+(REC_EDAD, REC_ESCOLARIDAD, REC_TURNO, REC_COLONIA) = range(17, 21)
 
 QA_COOLDOWN_SECONDS = 5
 
@@ -155,15 +156,16 @@ def recruiter_name(user_id: int) -> str:
 # Menú principal
 # ---------------------------------------------------------------------------
 def main_menu_keyboard() -> InlineKeyboardMarkup:
+    """Menú simple: lo de todos los días primero, sin saturar.
+    Registrarme sigue disponible con /registrarme."""
     return InlineKeyboardMarkup(
         [
-            [InlineKeyboardButton("📚 Capacitación", callback_data="menu:cap")],
-            [InlineKeyboardButton("🏭 Ver vacantes", callback_data="menu:vac")],
+            [InlineKeyboardButton("🏭 Vacantes", callback_data="menu:vac"),
+             InlineKeyboardButton("📋 Nueva ficha", callback_data="menu:ficha")],
             [InlineKeyboardButton("🤔 ¿Qué empresa le ofrezco?", callback_data="menu:ofrezco")],
-            [InlineKeyboardButton("📋 Mandar ficha de candidato", callback_data="menu:ficha")],
-            [InlineKeyboardButton("📊 Mi avance", callback_data="menu:avance")],
-            [InlineKeyboardButton("📝 Registrarme", callback_data="menu:reg")],
-            [InlineKeyboardButton("❓ Ayuda", callback_data="menu:ayuda")],
+            [InlineKeyboardButton("📊 Mi avance", callback_data="menu:avance"),
+             InlineKeyboardButton("❓ Ayuda", callback_data="menu:ayuda")],
+            [InlineKeyboardButton("🎓 Capacitación", callback_data="menu:cap")],
         ]
     )
 
@@ -202,9 +204,10 @@ def reply_keyboard(user_id: int) -> ReplyKeyboardMarkup:
     """Teclado persistente: siempre visible en el chat privado.
     Santiago ve un botón extra, Resumen."""
     rows = [
-        [KeyboardButton(BTN_FICHA), KeyboardButton(BTN_CAP)],
-        [KeyboardButton(BTN_VAC), KeyboardButton(BTN_OFREZCO)],
+        [KeyboardButton(BTN_VAC), KeyboardButton(BTN_FICHA)],
+        [KeyboardButton(BTN_OFREZCO)],
         [KeyboardButton(BTN_AVANCE), KeyboardButton(BTN_AYUDA)],
+        [KeyboardButton(BTN_CAP)],
     ]
     if is_santiago(user_id):
         rows.append([KeyboardButton(BTN_RESUMEN)])
@@ -217,10 +220,11 @@ MENU_FOOTER_TEXT = "😊 ¿Qué más necesitas?"
 
 AYUDA_TEXT = (
     "¡Claro! 😊 Esto es lo que puedo hacer por ti:\n"
-    "• 📋 Nueva ficha — armo la ficha de tu candidato y se la mando a Santiago\n"
+    "• 🏭 Vacantes — las 9 empresas por agencia, con sueldo y tu pago\n"
+    "• 📋 Nueva ficha — te pido los datos uno por uno y se la mando a Santiago\n"
+    "• 🤔 ¿Qué empresa le ofrezco? — 4 preguntas rápidas y te recomiendo\n"
+    "• 📊 Mi avance — tus fichas y cuánto llevas ganado\n"
     "• 🎓 Capacitación — la inducción en 12 pasos, a tu ritmo\n"
-    "• 🏭 Vacantes — las 9 empresas por agencia\n• 🤔 ¿Qué empresa le ofrezco? — según edad, escolaridad, turno y colonia\n"
-    "• 📊 Mi avance — tu capacitación, tus fichas y cuánto llevas ganado\n"
     "• ❓ Ayuda — este mensaje\n\n"
     "También puedes escribirme tu duda directamente. Por ejemplo:\n"
     "• «¿Hay ruta en Apodaca para CEDIS?»\n"
@@ -430,7 +434,8 @@ def companies_keyboard() -> InlineKeyboardMarkup:
 def agency_keyboard(agencia: str) -> InlineKeyboardMarkup:
     rows = [[InlineKeyboardButton(f"{EMOJI_EMPRESA.get(c, '🏭')} {EMPRESAS[c]['nombre']}", callback_data=f"company:{c}")]
             for c in AGENCIAS.get(agencia, [])]
-    rows.append([InlineKeyboardButton("⬅️ Agencias", callback_data="vac:list")])
+    rows.append([InlineKeyboardButton("⬅️ Volver a agencias", callback_data="vac:list"),
+                 InlineKeyboardButton("🏠 Menú principal", callback_data="menu:main")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -439,7 +444,11 @@ def company_back_keyboard(clave: str | None = None) -> InlineKeyboardMarkup:
     if clave:
         rows.append([InlineKeyboardButton("📋 Hacer ficha de esta empresa",
                                           callback_data=f"fichaauto:{clave}")])
-    rows.append([InlineKeyboardButton("⬅️ Ver vacantes", callback_data="vac:list")])
+        agencia = EMPRESAS.get(clave, {}).get("agencia")
+        if agencia:
+            rows.append([InlineKeyboardButton(
+                f"⬅️ Volver a {agencia}", callback_data=f"agency:{agencia}")])
+    rows.append([InlineKeyboardButton("🏭 Ver todas las vacantes", callback_data="vac:list")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -1112,12 +1121,107 @@ def _save_ficha_draft(update, context) -> None:
         )
 
 
+# Preguntas de la ficha: una por una, con ejemplo para que nadie se pierda.
+FICHA_PROMPTS = {
+    FICHA_NOMBRE: "1 de 10 · 👤 Nombre completo del candidato\nEjemplo: María López García",
+    FICHA_EDAD: "2 de 10 · 🎂 ¿Qué edad tiene?\nEjemplo: 25",
+    FICHA_TELEFONO: "3 de 10 · 📱 Teléfono / WhatsApp del candidato\nEjemplo: 81 1234 5678",
+    FICHA_COLONIA: "4 de 10 · 📍 ¿En qué colonia y municipio vive?\nEjemplo: Pueblo Nuevo, Apodaca",
+    FICHA_EMPRESA: "5 de 10 · 🏭 ¿Para qué empresa es la entrevista? Toca una 👇",
+    FICHA_FECHA: "7 de 10 · 📅 ¿Qué fecha es la entrevista?\nEjemplo: 05/12 (día/mes)",
+    FICHA_HORA_MANUAL: "9 de 10 · ⏰ ¿A qué hora es la cita?\nEjemplo: 9:30",
+    FICHA_LIDER: "10 de 10 · 👑 ¿Quién es el líder de este candidato?\nEjemplo: Nidia Ramírez. Si no hay líder, escribe «no».",
+}
+
+# A qué paso regresa el botón Volver de cada paso.
+_FICHA_BACK = {
+    FICHA_EDAD: FICHA_NOMBRE,
+    FICHA_TELEFONO: FICHA_EDAD,
+    FICHA_COLONIA: FICHA_TELEFONO,
+    FICHA_EMPRESA: FICHA_COLONIA,
+    FICHA_PUESTO: FICHA_EMPRESA,
+    FICHA_FECHA: FICHA_PUESTO,
+    FICHA_HORA: FICHA_FECHA,
+    FICHA_PUNTO: FICHA_FECHA,
+    FICHA_HORA_MANUAL: FICHA_PUNTO,
+    FICHA_LIDER: FICHA_PUNTO,
+}
+
+
+def _back_row(state: int) -> list:
+    """Fila con botón Volver para el paso `state` (vacía en el primero)."""
+    target = _FICHA_BACK.get(state)
+    if target is None:
+        return []
+    return [InlineKeyboardButton("⬅️ Volver", callback_data=f"ficha:back:{target}")]
+
+
+def _back_keyboard(state: int) -> InlineKeyboardMarkup | None:
+    row = _back_row(state)
+    return InlineKeyboardMarkup([row]) if row else None
+
+
+async def _show_ficha_summary(msg, context) -> int:
+    """Resumen final: Confirmar / Corregir antes de enviar."""
+    ficha = format_ficha(context.user_data.get("ficha", {}))
+    await msg.reply_text(
+        f"👀 ¡Ya casi! Revisa que todo esté bien:\n\n{ficha}\n\n"
+        "¿La mando a Santiago? 📨",
+        reply_markup=_confirm_keyboard(),
+    )
+    return FICHA_CONFIRMAR
+
+
+async def _finish_edit(msg, update, context) -> int | None:
+    """Si se estaba corrigiendo un dato, regresa al resumen final.
+    Devuelve None si no era corrección (flujo normal)."""
+    if not context.user_data.pop("ficha_editing", None):
+        return None
+    _save_ficha_draft(update, context)
+    await msg.reply_text("✅ ¡Dato corregido!")
+    return await _show_ficha_summary(msg, context)
+
+
+async def _prompt_ficha_step(msg, context, state: int) -> int:
+    """Vuelve a preguntar un paso (botón Volver o Corregir)."""
+    ficha = context.user_data.get("ficha", {})
+    if state == FICHA_EMPRESA:
+        await msg.reply_text(FICHA_PROMPTS[state],
+                             reply_markup=_empresa_keyboard())
+        return FICHA_EMPRESA
+    if state == FICHA_PUESTO:
+        await msg.reply_text(
+            f"🏭 Empresa: {ficha.get('empresa')}\n\n6 de 10 · 💼 ¿Qué puesto? Toca uno 👇",
+            reply_markup=_puesto_keyboard(ficha.get("empresa") or ""))
+        return FICHA_PUESTO
+    if state == FICHA_PUNTO:
+        return await _pedir_punto_y_hora(msg, context)
+    if state == FICHA_CONFIRMAR:
+        return await _show_ficha_summary(msg, context)
+    await msg.reply_text(FICHA_PROMPTS[state],
+                         reply_markup=_back_keyboard(state))
+    return state
+
+
+async def ficha_back_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    """Botón Volver: regresa un paso sin borrar lo ya capturado."""
+    query = update.callback_query
+    await query.answer()
+    try:
+        target = int(query.data.split(":")[2])
+    except (IndexError, ValueError):
+        target = FICHA_NOMBRE
+    context.user_data.pop("ficha_editing", None)
+    return await _prompt_ficha_step(query.message, context, target)
+
+
 def _empresa_keyboard() -> InlineKeyboardMarkup:
     rows = []
     for agencia, claves in AGENCIAS.items():
         rows.append([InlineKeyboardButton(
             f"{EMOJI_EMPRESA.get(c, '🏭')} {EMPRESAS[c]['nombre']} ({agencia})",
             callback_data=f"ficha:empresa:{c}") for c in claves])
+    rows.append(_back_row(FICHA_EMPRESA))
     return InlineKeyboardMarkup(rows)
 
 
@@ -1131,7 +1235,7 @@ def _puesto_keyboard(empresa: str) -> InlineKeyboardMarkup:
         [
             [InlineKeyboardButton(f"💼 {p}", callback_data=f"ficha:puesto:{p}")]
             for p in puestos
-        ]
+        ] + [_back_row(FICHA_PUESTO)]
     )
 
 
@@ -1149,6 +1253,7 @@ async def _pedir_punto_y_hora(msg, context) -> int:
         keyboard = InlineKeyboardMarkup([
             [InlineKeyboardButton("✅ Confirmar este punto", callback_data="ficha:punto:confirm")],
             [InlineKeyboardButton("✏️ Escribir otro punto", callback_data="ficha:punto:otro")],
+            _back_row(FICHA_PUNTO),
         ])
         await msg.reply_text(
             "8 y 9 de 10 · 📍 Punto y hora de la cita (sugerido según su colonia):\n\n"
@@ -1162,7 +1267,8 @@ async def _pedir_punto_y_hora(msg, context) -> int:
     await msg.reply_text(
         f"8 de 10 · 📍 Punto de cita de {ficha.get('empresa')}: "
         f"{e.get('cita_punto') or 'se confirma con Santiago'}.\n"
-        "Escríbeme el punto exacto confirmado (no inventes parada):")
+        "Escríbeme el punto exacto confirmado (no inventes parada 🙂):",
+        reply_markup=_back_keyboard(FICHA_PUNTO))
     return FICHA_PUNTO
 
 
@@ -1172,8 +1278,8 @@ async def _pedir_hora(msg, context=None) -> int:
     horas = EMPRESAS.get(clave, {}).get("cita_horas") or ["9:00", "10:00"]
     keyboard = InlineKeyboardMarkup([[
         InlineKeyboardButton(f"⏰ {h} a. m.", callback_data=f"ficha:hora:{h}")
-        for h in horas]])
-    await msg.reply_text("8 de 10 · ⏰ ¿A qué hora es la cita?", reply_markup=keyboard)
+        for h in horas], _back_row(FICHA_HORA)])
+    await msg.reply_text("8 de 10 · ⏰ ¿A qué hora es la cita? Toca una 👇", reply_markup=keyboard)
     return FICHA_HORA
 
 
@@ -1186,21 +1292,25 @@ async def _pedir_punto(msg, context) -> int:
         keyboard = InlineKeyboardMarkup([
             [InlineKeyboardButton(punto[:60], callback_data="ficha:punto:fijo")],
             [InlineKeyboardButton("✏️ Escribir otro punto", callback_data="ficha:punto:otro")],
+            _back_row(FICHA_PUNTO),
         ])
         await msg.reply_text(
             f"9 de 10 · 📍 ¿Punto de encuentro?\nOficial: {punto}.",
             reply_markup=keyboard)
         return FICHA_PUNTO
     context.user_data["ficha_manual_punto"] = True
-    await msg.reply_text("9 de 10 · 📍 Escríbeme el punto exacto confirmado:")
+    await msg.reply_text(
+        "9 de 10 · 📍 Escríbeme el punto exacto confirmado\nEjemplo: OXXO de la rotonda",
+        reply_markup=_back_keyboard(FICHA_PUNTO))
     return FICHA_PUNTO
 
 
 def _confirm_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
-            [InlineKeyboardButton("✅ Enviar a Santiago", callback_data="ficha:confirm")],
-            [InlineKeyboardButton("✏️ Empezar de nuevo", callback_data="ficha:restart")],
+            [InlineKeyboardButton("✅ Confirmar y enviar a Santiago", callback_data="ficha:confirm")],
+            [InlineKeyboardButton("✏️ Corregir un dato", callback_data="ficha:corregir")],
+            [InlineKeyboardButton("🔁 Empezar de nuevo", callback_data="ficha:restart")],
             [InlineKeyboardButton("❌ Cancelar", callback_data="ficha:cancel")],
         ]
     )
@@ -1215,54 +1325,28 @@ async def _resume_ficha(msg, update, context) -> int:
         await msg.reply_text(f"👋 Seguimos donde ibas. Ya tengo: {resumen}.")
     missing = next_missing_field(ficha)
     if missing is None:
-        await msg.reply_text(
-            f"🎉 Ya tienes la ficha completa, revísala:\n\n"
-            f"{format_ficha(ficha)}\n\n¿La mando a Santiago? 📨",
-            reply_markup=_confirm_keyboard(),
-        )
-        return FICHA_CONFIRMAR
+        return await _show_ficha_summary(msg, context)
     if missing == "nombre":
-        await msg.reply_text("1 de 10 · 👤 Nombre completo del candidato:")
-        return FICHA_NOMBRE
+        return await _prompt_ficha_step(msg, context, FICHA_NOMBRE)
     if missing == "edad":
-        await msg.reply_text("2 de 10 · 🎂 Edad del candidato:")
-        return FICHA_EDAD
+        return await _prompt_ficha_step(msg, context, FICHA_EDAD)
     if missing == "telefono":
-        await msg.reply_text("3 de 10 · 📱 Teléfono / WhatsApp del candidato:")
-        return FICHA_TELEFONO
+        return await _prompt_ficha_step(msg, context, FICHA_TELEFONO)
     if missing == "colonia":
-        await msg.reply_text("4 de 10 · 📍 Colonia donde vive el candidato:")
-        return FICHA_COLONIA
+        return await _prompt_ficha_step(msg, context, FICHA_COLONIA)
     if missing == "empresa":
-        await msg.reply_text(
-            "5 de 10 · 🏭 ¿Para qué empresa es la entrevista?",
-            reply_markup=_empresa_keyboard(),
-        )
-        return FICHA_EMPRESA
+        return await _prompt_ficha_step(msg, context, FICHA_EMPRESA)
     if missing == "puesto":
-        await msg.reply_text(
-            f"🏭 Empresa: {ficha.get('empresa')}\n\n6 de 10 · 💼 ¿Qué puesto?",
-            reply_markup=_puesto_keyboard(ficha.get("empresa") or ""),
-        )
-        return FICHA_PUESTO
+        return await _prompt_ficha_step(msg, context, FICHA_PUESTO)
     if missing == "fecha":
-        await msg.reply_text(
-            "7 de 10 · 📅 ¿Qué fecha es la entrevista? (DD/MM, por ejemplo 05/12)"
-        )
-        return FICHA_FECHA
+        return await _prompt_ficha_step(msg, context, FICHA_FECHA)
     if missing == "punto_hora":
         if not ficha.get("punto") and not ficha.get("hora"):
             return await _pedir_punto_y_hora(msg, context)
         if not ficha.get("punto"):
             return await _pedir_punto(msg, context)
-        await msg.reply_text(
-            "9 de 10 · ⏰ ¿A qué hora es la cita? Escríbela como HH:MM, por ejemplo 9:30.")
-        return FICHA_HORA_MANUAL
-    await msg.reply_text(
-        "10 de 10 · 👑 ¿Quién es el líder de este candidato?\n"
-        "Escribe el nombre o escribe «no» si no hay líder."
-    )
-    return FICHA_LIDER
+        return await _prompt_ficha_step(msg, context, FICHA_HORA_MANUAL)
+    return await _prompt_ficha_step(msg, context, FICHA_LIDER)
 
 
 async def ficha_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -1286,6 +1370,7 @@ async def ficha_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
     draft = load_draft(update.effective_user.id)
     context.user_data.pop("ficha_manual_punto", None)
     context.user_data.pop("ficha_sugerencia", None)
+    context.user_data.pop("ficha_editing", None)
     if draft:
         # Retoma el borrador: nunca se vuelve a pedir un dato ya dado.
         context.user_data["ficha"] = {
@@ -1302,8 +1387,8 @@ async def ficha_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
     await msg.reply_text(
         "📋 ¡Vamos a armar la ficha de tu candidato"
         + (f" para {EMPRESAS[preset]['nombre']}" if preset else "")
-        + ". Te pido los datos uno por uno 😊\n\n"
-        "1 de 10 · 👤 Nombre completo del candidato:"
+        + ". Te pido los datos uno por uno, sin prisa 😊\n\n"
+        + FICHA_PROMPTS[FICHA_NOMBRE]
     )
     return FICHA_NOMBRE
 
@@ -1312,61 +1397,70 @@ async def ficha_nombre(update: Update, context: ContextTypes.DEFAULT_TYPE) -> in
     text = (update.message.text or "").strip()
     if not valid_nombre(text):
         await update.message.reply_text(
-            "🤔 Ese nombre no me suena completo. Escríbeme el nombre completo "
-            "del candidato."
+            "🙂 Casi: me falta el nombre completo.\n"
+            "Ejemplo: María López García"
         )
         return FICHA_NOMBRE
     context.user_data["ficha"]["nombre"] = text
     _save_ficha_draft(update, context)
-    await update.message.reply_text("2 de 10 · 🎂 Edad del candidato:")
-    return FICHA_EDAD
+    done = await _finish_edit(update.message, update, context)
+    if done is not None:
+        return done
+    return await _prompt_ficha_step(update.message, context, FICHA_EDAD)
 
 
 async def ficha_edad(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     text = (update.message.text or "").strip()
     if not valid_edad(text):
         await update.message.reply_text(
-            "🎂 La edad debe ser un número entre 18 y 70. Escríbela de nuevo 🙏"
-        )
+            "🙂 La edad va solo con número, entre 18 y 70.\nEjemplo: 25",
+            reply_markup=_back_keyboard(FICHA_EDAD))
         return FICHA_EDAD
     context.user_data["ficha"]["edad"] = "".join(c for c in text if c.isdigit())
     _save_ficha_draft(update, context)
-    await update.message.reply_text("3 de 10 · 📱 Teléfono / WhatsApp del candidato:")
-    return FICHA_TELEFONO
+    done = await _finish_edit(update.message, update, context)
+    if done is not None:
+        return done
+    return await _prompt_ficha_step(update.message, context, FICHA_TELEFONO)
 
 
 async def ficha_telefono(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     text = (update.message.text or "").strip()
     if not valid_telefono(text):
         await update.message.reply_text(
-            "📱 Ese teléfono no me cuadra: son 10 dígitos (puedes poner +52 al "
-            "inicio). Escríbelo de nuevo."
-        )
+            "🙂 Ese teléfono no me cuadra: son 10 dígitos.\n"
+            "Ejemplo: 81 1234 5678",
+            reply_markup=_back_keyboard(FICHA_TELEFONO))
         return FICHA_TELEFONO
     context.user_data["ficha"]["telefono"] = text
     _save_ficha_draft(update, context)
-    await update.message.reply_text("4 de 10 · 📍 Colonia donde vive el candidato:")
-    return FICHA_COLONIA
+    done = await _finish_edit(update.message, update, context)
+    if done is not None:
+        return done
+    return await _prompt_ficha_step(update.message, context, FICHA_COLONIA)
 
 
 async def ficha_colonia(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     text = (update.message.text or "").strip()
     if len(text) < 3:
-        await update.message.reply_text("🤔 No te entendí. ¿En qué colonia vive?")
+        await update.message.reply_text(
+            "🙂 Me falta la colonia.\nEjemplo: Pueblo Nuevo, Apodaca",
+            reply_markup=_back_keyboard(FICHA_COLONIA))
         return FICHA_COLONIA
     context.user_data["ficha"]["colonia"] = text
     _save_ficha_draft(update, context)
+    if context.user_data.get("ficha_editing") == "colonia":
+        # La colonia cambió: el punto sugerido puede ser otro.
+        context.user_data["ficha"].pop("punto", None)
+        context.user_data["ficha"].pop("hora", None)
+        context.user_data.pop("ficha_sugerencia", None)
+        await update.message.reply_text(
+            "✅ Colonia corregida. Revisemos el punto de la cita 👇")
+        return await _pedir_punto_y_hora(update.message, context)
     empresa = context.user_data["ficha"].get("empresa")
     if empresa:
-        await update.message.reply_text(
-            f"🏭 Empresa: {empresa}\n\n6 de 10 · 💼 ¿Qué puesto?",
-            reply_markup=_puesto_keyboard(empresa))
-        return FICHA_PUESTO
-    await update.message.reply_text(
-        "5 de 10 · 🏭 ¿Para qué empresa es la entrevista?",
-        reply_markup=_empresa_keyboard(),
-    )
-    return FICHA_EMPRESA
+        return await _prompt_ficha_step(update.message, context, FICHA_PUESTO)
+    return await _prompt_ficha_step(update.message, context, FICHA_EMPRESA)
 
 
 FICHA_EMPRESAS = {c: (e["nombre"], e["puestos"]) for c, e in EMPRESAS.items()}
@@ -1389,7 +1483,7 @@ async def ficha_empresa_callback(update: Update, context: ContextTypes.DEFAULT_T
     context.user_data["ficha"]["empresa"] = nombre
     _save_ficha_draft(update, context)
     await query.edit_message_text(
-        f"🏭 Empresa: {nombre}\n\n6 de 10 · 💼 ¿Qué puesto?",
+        f"🏭 Empresa: {nombre}\n\n6 de 10 · 💼 ¿Qué puesto? Toca uno 👇",
         reply_markup=_puesto_keyboard(nombre),
     )
     return FICHA_PUESTO
@@ -1415,8 +1509,13 @@ async def ficha_puesto_callback(update: Update, context: ContextTypes.DEFAULT_TY
         return FICHA_PUESTO
     context.user_data["ficha"]["puesto"] = puesto
     _save_ficha_draft(update, context)
+    if context.user_data.get("ficha_editing") in ("puesto", "empresa"):
+        done = await _finish_edit(query.message, update, context)
+        if done is not None:
+            return done
     await query.edit_message_text(
-        f"💼 Puesto: {puesto}\n\n7 de 10 · 📅 ¿Qué fecha es la entrevista? (DD/MM, por ejemplo 05/12)"
+        f"💼 Puesto: {puesto}\n\n" + FICHA_PROMPTS[FICHA_FECHA],
+        reply_markup=_back_keyboard(FICHA_FECHA),
     )
     return FICHA_FECHA
 
@@ -1425,11 +1524,14 @@ async def ficha_fecha(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
     text = (update.message.text or "").strip()
     if not valid_fecha(text):
         await update.message.reply_text(
-            "📅 La fecha debe ser DD/MM, por ejemplo 05/12. Escríbela de nuevo 🙏"
-        )
+            "🙂 La fecha va día/mes.\nEjemplo: 05/12",
+            reply_markup=_back_keyboard(FICHA_FECHA))
         return FICHA_FECHA
     context.user_data["ficha"]["fecha"] = text
     _save_ficha_draft(update, context)
+    done = await _finish_edit(update.message, update, context)
+    if done is not None:
+        return done
     return await _pedir_punto_y_hora(update.message, context)
 
 
@@ -1439,6 +1541,10 @@ async def ficha_hora_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     hora = query.data.split(":", 2)[2]
     context.user_data["ficha"]["hora"] = hora + " a. m."
     _save_ficha_draft(update, context)
+    if context.user_data.get("ficha_editing") == "hora":
+        done = await _finish_edit(query.message, update, context)
+        if done is not None:
+            return done
     return await _pedir_punto(query.message, context)
 
 
@@ -1473,19 +1579,23 @@ async def ficha_punto_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     _save_ficha_draft(update, context)
     if not ficha.get("hora"):
         await query.edit_message_text(
-            "9 de 10 · ⏰ ¿A qué hora es la cita? Escríbela como HH:MM, por ejemplo 9:30.")
+            FICHA_PROMPTS[FICHA_HORA_MANUAL],
+            reply_markup=_back_keyboard(FICHA_HORA_MANUAL))
         return FICHA_HORA_MANUAL
-    await query.edit_message_text(
-        "10 de 10 · 👑 ¿Quién es el líder de este candidato?\n"
-        "Escribe el nombre o escribe «no» si no hay líder.")
-    return FICHA_LIDER
+    if context.user_data.get("ficha_editing") in ("punto", "colonia", "hora"):
+        done = await _finish_edit(query.message, update, context)
+        if done is not None:
+            return done
+    return await _prompt_ficha_step(query.message, context, FICHA_LIDER)
 
 
 async def ficha_punto_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     text = (update.message.text or "").strip()
     ficha = context.user_data["ficha"]
     if len(text) < 3:
-        await update.message.reply_text("📍 Escríbeme el punto exacto confirmado:")
+        await update.message.reply_text(
+            "🙂 Me falta el punto exacto.\nEjemplo: OXXO de la rotonda",
+            reply_markup=_back_keyboard(FICHA_PUNTO))
         return FICHA_PUNTO
     ficha["punto"] = text
     sug = context.user_data.get("ficha_sugerencia") or {}
@@ -1497,14 +1607,14 @@ async def ficha_punto_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         ficha["hora"] = sug["cita"] + " a. m."
     if not ficha.get("hora"):
         _save_ficha_draft(update, context)
-        await update.message.reply_text(
-            "9 de 10 · ⏰ ¿A qué hora es la cita? Escríbela como HH:MM, por ejemplo 9:30.")
-        return FICHA_HORA_MANUAL
+        return await _prompt_ficha_step(
+            update.message, context, FICHA_HORA_MANUAL)
     _save_ficha_draft(update, context)
-    await update.message.reply_text(
-        "10 de 10 · 👑 ¿Quién es el líder de este candidato?\n"
-        "Escribe el nombre o escribe «no» si no hay líder.")
-    return FICHA_LIDER
+    if context.user_data.get("ficha_editing") in ("punto", "colonia"):
+        done = await _finish_edit(update.message, update, context)
+        if done is not None:
+            return done
+    return await _prompt_ficha_step(update.message, context, FICHA_LIDER)
 
 
 async def ficha_hora_manual(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -1513,34 +1623,82 @@ async def ficha_hora_manual(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     hora = normalizar_hora(text)
     if not hora:
         await update.message.reply_text(
-            "⏰ La hora debe ser HH:MM, por ejemplo 9:30. Escríbela de nuevo 🙏"
-        )
+            "🙂 La hora va así: 9:30",
+            reply_markup=_back_keyboard(FICHA_HORA_MANUAL))
         return FICHA_HORA_MANUAL
     context.user_data["ficha"]["hora"] = hora
     _save_ficha_draft(update, context)
-    await update.message.reply_text(
-        "10 de 10 · 👑 ¿Quién es el líder de este candidato?\n"
-        "Escribe el nombre o escribe «no» si no hay líder."
-    )
-    return FICHA_LIDER
+    if context.user_data.get("ficha_editing") in ("hora", "punto", "colonia"):
+        done = await _finish_edit(update.message, update, context)
+        if done is not None:
+            return done
+    return await _prompt_ficha_step(update.message, context, FICHA_LIDER)
 
 
 async def ficha_lider(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     text = (update.message.text or "").strip()
     context.user_data["ficha"]["lider"] = "" if text.lower() == "no" else text
     _save_ficha_draft(update, context)
-    ficha = format_ficha(context.user_data["ficha"])
-    await update.message.reply_text(
-        f"👀 Revisa la ficha:\n\n{ficha}\n\n¿La mando a Santiago? 📨",
-        reply_markup=_confirm_keyboard(),
+    done = await _finish_edit(update.message, update, context)
+    if done is not None:
+        return done
+    return await _show_ficha_summary(update.message, context)
+
+
+# Corregir un dato desde el resumen final, sin empezar de nuevo.
+_FICHA_EDIT_FIELDS = [
+    ("nombre", "👤 Nombre", FICHA_NOMBRE),
+    ("edad", "🎂 Edad", FICHA_EDAD),
+    ("telefono", "📱 Teléfono", FICHA_TELEFONO),
+    ("colonia", "📍 Colonia", FICHA_COLONIA),
+    ("empresa", "🏭 Empresa", FICHA_EMPRESA),
+    ("puesto", "💼 Puesto", FICHA_PUESTO),
+    ("fecha", "📅 Fecha", FICHA_FECHA),
+    ("punto", "📍 Punto de cita", FICHA_PUNTO),
+    ("hora", "⏰ Hora de cita", FICHA_HORA_MANUAL),
+    ("lider", "👑 Líder", FICHA_LIDER),
+]
+
+
+async def ficha_corregir_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    rows = [
+        [InlineKeyboardButton(label, callback_data=f"ficha:edit:{field}")]
+        for field, label, _state in _FICHA_EDIT_FIELDS
+    ]
+    rows.append([InlineKeyboardButton(
+        "⬅️ Volver al resumen", callback_data="ficha:edit:resumen")])
+    await query.edit_message_text(
+        "✏️ ¿Qué dato quieres corregir? Tócalo 👇",
+        reply_markup=InlineKeyboardMarkup(rows),
     )
-    return FICHA_CONFIRMAR
+    return FICHA_CORREGIR
+
+
+async def ficha_edit_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    field = query.data.split(":")[2]
+    if field == "resumen":
+        return await _show_ficha_summary(query.message, context)
+    state = next((st for f, _l, st in _FICHA_EDIT_FIELDS if f == field), None)
+    if state is None:
+        return await ficha_corregir_callback(update, context)
+    context.user_data["ficha_editing"] = field
+    if field == "hora":
+        # Hora con botones si la empresa tiene horas fijas; si no, escrita.
+        clave = _clave_empresa(context.user_data.get("ficha", {}))
+        if EMPRESAS.get(clave, {}).get("cita_horas"):
+            return await _pedir_hora(query.message, context)
+    return await _prompt_ficha_step(query.message, context, state)
 
 
 async def ficha_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
     action = query.data.split(":")[1]
+    if action == "corregir":
+        return await ficha_corregir_callback(update, context)
     if action == "restart":
         if context.user_data.get("_ficha_enviando"):
             # Ya se está mandando: un botón viejo no debe borrar la
@@ -1552,8 +1710,9 @@ async def ficha_confirm_callback(update: Update, context: ContextTypes.DEFAULT_T
         }
         context.user_data.pop("ficha_manual_punto", None)
         context.user_data.pop("ficha_sugerencia", None)
+        context.user_data.pop("ficha_editing", None)
         await query.edit_message_text(
-            "Va de nuevo 🔁\n\n1 de 10 · 👤 Nombre completo del candidato:"
+            "Va de nuevo 🔁\n\n" + FICHA_PROMPTS[FICHA_NOMBRE]
         )
         return FICHA_NOMBRE
     if action == "cancel":
@@ -1578,7 +1737,7 @@ async def ficha_confirm_callback(update: Update, context: ContextTypes.DEFAULT_T
     if faltante is not None:
         context.user_data["ficha"] = ficha_data
         await query.edit_message_text(
-            "Te falta un dato para mandar la ficha, seguimos desde ahí."
+            "🙂 Te falta un dato para mandarla, seguimos desde ahí."
         )
         return await _resume_ficha(query.message, update, context)
     ficha = format_ficha(context.user_data.get("ficha", {}))
@@ -1640,6 +1799,72 @@ async def _enviar_ficha(query, update, context, ficha) -> None:
 # ---------------------------------------------------------------------------
 # ¿Qué empresa le ofrezco? (edad, escolaridad, turno, colonia)
 # ---------------------------------------------------------------------------
+# Rangos de edad con botón: el valor es el tope del rango, para nunca
+# recomendar una empresa que ya no acepta esa edad.
+_OFREZCO_EDADES = [
+    ("🎂 18 años", 18), ("🎂 19 a 30", 30), ("🎂 31 a 50", 50),
+    ("🎂 51 a 58", 58), ("🎂 59 a 60", 60), ("🎂 61 o más", 65),
+]
+_OFREZCO_ZONAS = [
+    ("📍 Apodaca", "Apodaca"), ("📍 Juárez", "Juárez"),
+    ("📍 Zuazua", "Zuazua"),
+    ("📍 Ciénega / Salinas / El Carmen", "Salinas Ciénega El Carmen"),
+    ("📍 Pesquería", "Pesquería"), ("📍 San Nicolás", "San Nicolás"),
+    ("📍 Escobedo", "Escobedo"),
+    ("📍 Guadalupe / Monterrey", "Guadalupe Monterrey"),
+    ("📍 San Pedro / Santa Catarina", "San Pedro Santa Catarina"),
+]
+
+
+def _ofrezco_back_row(state: int) -> list:
+    return [InlineKeyboardButton(
+        "⬅️ Volver", callback_data=f"ofrezco:back:{state}")]
+
+
+async def _ofrezco_prompt(msg, state: int, edit: bool = False) -> int:
+    """Pregunta del recomendador con botones (y Volver desde la 2)."""
+    send = msg.edit_message_text if edit else msg.reply_text
+    if state == REC_EDAD:
+        rows = [
+            [InlineKeyboardButton(label, callback_data=f"ofrezco:edad:{valor}")
+             for label, valor in _OFREZCO_EDADES[i:i + 2]]
+            for i in range(0, len(_OFREZCO_EDADES), 2)
+        ]
+        await send(
+            "1 de 4 · 🎂 ¿Qué edad tiene? Toca una opción 👇\n"
+            "O escribe la edad exacta, ejemplo: 34",
+            reply_markup=InlineKeyboardMarkup(rows))
+        return REC_EDAD
+    if state == REC_ESCOLARIDAD:
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("🎒 Primaria", callback_data="ofrezco:esc:1"),
+             InlineKeyboardButton("📚 Secundaria", callback_data="ofrezco:esc:2")],
+            [InlineKeyboardButton("🛠️ Preparatoria técnica", callback_data="ofrezco:esc:3"),
+             InlineKeyboardButton("📄 Sin estudios/comprobante", callback_data="ofrezco:esc:0")],
+            _ofrezco_back_row(REC_EDAD),
+        ])
+        await send("2 de 4 · 🎓 ¿Último estudio terminado? Toca uno 👇",
+                   reply_markup=kb)
+        return REC_ESCOLARIDAD
+    if state == REC_TURNO:
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("☀️ Fijo de día", callback_data="ofrezco:turno:fijo")],
+            [InlineKeyboardButton("🔄 Puede rotar", callback_data="ofrezco:turno:rotativo")],
+            [InlineKeyboardButton("🕛 Acepta 12 horas", callback_data="ofrezco:turno:12h")],
+            _ofrezco_back_row(REC_ESCOLARIDAD),
+        ])
+        await send("3 de 4 · 🕐 ¿Qué turno puede? Toca uno 👇", reply_markup=kb)
+        return REC_TURNO
+    rows = [[InlineKeyboardButton(label, callback_data=f"ofrezco:colonia:{valor}")]
+            for label, valor in _OFREZCO_ZONAS]
+    rows.append(_ofrezco_back_row(REC_TURNO))
+    await send(
+        "4 de 4 · 📍 ¿Por dónde vive? Toca su zona 👇\n"
+        "O escribe su colonia y municipio, ejemplo: Pueblo Nuevo, Apodaca",
+        reply_markup=InlineKeyboardMarkup(rows))
+    return REC_COLONIA
+
+
 async def ofrezco_start(update, context) -> int:
     if update.effective_chat.type != "private":
         return ConversationHandler.END
@@ -1648,62 +1873,80 @@ async def ofrezco_start(update, context) -> int:
         await msg.reply_text(NOT_REGISTERED_TEXT)
         return ConversationHandler.END
     context.user_data["ofrezco"] = {}
-    await msg.reply_text("🤔 ¡Te digo qué empresa le queda! ✨\n\n1 de 4 · 🎂 ¿Qué edad tiene?")
-    return REC_EDAD
+    await msg.reply_text(
+        "🤔 ¡Te digo qué empresa le queda! Son 4 preguntas rápidas ✨")
+    return await _ofrezco_prompt(msg, REC_EDAD)
 
 
 async def ofrezco_edad(update, context) -> int:
+    if update.callback_query:
+        query = update.callback_query
+        await query.answer()
+        context.user_data.setdefault("ofrezco", {})["edad"] = int(
+            query.data.split(":")[2])
+        return await _ofrezco_prompt(query.message, REC_ESCOLARIDAD, edit=True)
     text = (update.message.text or "").strip()
     if not valid_edad(text):
-        await update.message.reply_text("🎂 Edad entre 18 y 70, escríbela de nuevo 🙏")
-        return REC_EDAD
-    context.user_data["ofrezco"]["edad"] = int("".join(c for c in text if c.isdigit()))
-    kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("🎒 Primaria", callback_data="ofrezco:esc:1"),
-         InlineKeyboardButton("📚 Secundaria", callback_data="ofrezco:esc:2")],
-        [InlineKeyboardButton("🛠️ Preparatoria técnica", callback_data="ofrezco:esc:3"),
-         InlineKeyboardButton("📄 Sin estudios/comprobante", callback_data="ofrezco:esc:0")],
-    ])
-    await update.message.reply_text("2 de 4 · 🎓 ¿Último estudio terminado?", reply_markup=kb)
-    return REC_ESCOLARIDAD
+        await update.message.reply_text(
+            "🙂 La edad va solo con número, entre 18 y 70.\nEjemplo: 34")
+        return await _ofrezco_prompt(update.message, REC_EDAD)
+    context.user_data.setdefault("ofrezco", {})["edad"] = int(
+        "".join(c for c in text if c.isdigit()))
+    return await _ofrezco_prompt(update.message, REC_ESCOLARIDAD)
 
 
 async def ofrezco_escolaridad(update, context) -> int:
     query = update.callback_query
     await query.answer()
-    context.user_data["ofrezco"]["escolaridad"] = int(query.data.split(":")[2])
-    kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("☀️ Fijo de día", callback_data="ofrezco:turno:fijo")],
-        [InlineKeyboardButton("🔄 Puede rotar", callback_data="ofrezco:turno:rotativo")],
-        [InlineKeyboardButton("🕛 Acepta 12 horas", callback_data="ofrezco:turno:12h")],
-    ])
-    await query.edit_message_text("3 de 4 · 🕐 ¿Qué turno puede?", reply_markup=kb)
-    return REC_TURNO
+    context.user_data.setdefault("ofrezco", {})["escolaridad"] = int(
+        query.data.split(":")[2])
+    return await _ofrezco_prompt(query.message, REC_TURNO, edit=True)
 
 
 async def ofrezco_turno(update, context) -> int:
     query = update.callback_query
     await query.answer()
-    context.user_data["ofrezco"]["turno"] = query.data.split(":")[2]
-    await query.edit_message_text("4 de 4 · 📍 ¿En qué colonia y municipio vive?")
-    return REC_COLONIA
+    context.user_data.setdefault("ofrezco", {})["turno"] = query.data.split(":")[2]
+    return await _ofrezco_prompt(query.message, REC_COLONIA, edit=True)
+
+
+async def ofrezco_back_callback(update, context) -> int:
+    query = update.callback_query
+    await query.answer()
+    try:
+        target = int(query.data.split(":")[2])
+    except (IndexError, ValueError):
+        target = REC_EDAD
+    return await _ofrezco_prompt(query.message, target, edit=True)
 
 
 async def ofrezco_colonia(update, context) -> int:
-    colonia = (update.message.text or "").strip()
-    if len(colonia) < 3:
-        await update.message.reply_text("📍 ¿En qué colonia y municipio vive?")
-        return REC_COLONIA
+    if update.callback_query:
+        query = update.callback_query
+        await query.answer()
+        colonia = query.data.split(":", 2)[2]
+        msg = query.message
+    else:
+        colonia = (update.message.text or "").strip()
+        msg = update.message
+        if len(colonia) < 3:
+            await msg.reply_text(
+                "🙂 Me falta su colonia.\nEjemplo: Pueblo Nuevo, Apodaca")
+            return await _ofrezco_prompt(msg, REC_COLONIA)
     d = context.user_data.pop("ofrezco", {})
     from companies import recomendar
     recs = recomendar(d.get("edad"), d.get("escolaridad"), d.get("turno"), colonia)
     texto = texto_recomendacion(d.get("edad"), d.get("escolaridad"), d.get("turno"), colonia)
     rows = [[InlineKeyboardButton(
-        f"📋 Ficha {EMPRESAS[c]['nombre']}", callback_data=f"fichaauto:{c}")]
+        f"📋 Hacer ficha {EMPRESAS[c]['nombre']}", callback_data=f"fichaauto:{c}")]
         for c, _ in recs[:3]]
-    rows.append([InlineKeyboardButton("🏭 Ver vacantes", callback_data="vac:list")])
-    await update.message.reply_text(texto, reply_markup=InlineKeyboardMarkup(rows))
-    await send_menu_footer(update.message, update.effective_user.id)
+    rows.append([InlineKeyboardButton(
+        "🔁 Otra recomendación", callback_data="menu:ofrezco"),
+        InlineKeyboardButton("🏭 Vacantes", callback_data="vac:list")])
+    rows.append([InlineKeyboardButton(
+        "🏠 Menú principal", callback_data="menu:main")])
+    await msg.reply_text(texto, reply_markup=InlineKeyboardMarkup(rows))
+    await send_menu_footer(msg, update.effective_user.id)
     return ConversationHandler.END
 
 
@@ -1878,6 +2121,8 @@ async def cmd_cancelar(update: Update, context: ContextTypes.DEFAULT_TYPE) -> in
     context.user_data.pop("ficha", None)
     context.user_data.pop("ficha_manual_punto", None)
     context.user_data.pop("ficha_sugerencia", None)
+    context.user_data.pop("ficha_editing", None)
+    context.user_data.pop("ofrezco", None)
     await update.message.reply_text("❌ Cancelado, no guardé nada.")
     if update.effective_chat.type == "private":
         await send_menu_footer(update.message, update.effective_user.id)
@@ -1910,22 +2155,44 @@ def build_handlers():
         ],
         states={
             FICHA_NOMBRE: [MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_nombre)],
-            FICHA_EDAD: [MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_edad)],
-            FICHA_TELEFONO: [MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_telefono)],
-            FICHA_COLONIA: [MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_colonia)],
-            FICHA_EMPRESA: [CallbackQueryHandler(ficha_empresa_callback, pattern=r"^ficha:empresa:")],
-            FICHA_PUESTO: [CallbackQueryHandler(ficha_puesto_callback, pattern=r"^ficha:puesto:")],
-            FICHA_FECHA: [MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_fecha)],
-            FICHA_HORA: [CallbackQueryHandler(ficha_hora_callback, pattern=r"^ficha:hora:")],
+            FICHA_EDAD: [
+                CallbackQueryHandler(ficha_back_callback, pattern=r"^ficha:back:"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_edad)],
+            FICHA_TELEFONO: [
+                CallbackQueryHandler(ficha_back_callback, pattern=r"^ficha:back:"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_telefono)],
+            FICHA_COLONIA: [
+                CallbackQueryHandler(ficha_back_callback, pattern=r"^ficha:back:"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_colonia)],
+            FICHA_EMPRESA: [
+                CallbackQueryHandler(ficha_back_callback, pattern=r"^ficha:back:"),
+                CallbackQueryHandler(ficha_empresa_callback, pattern=r"^ficha:empresa:")],
+            FICHA_PUESTO: [
+                CallbackQueryHandler(ficha_back_callback, pattern=r"^ficha:back:"),
+                CallbackQueryHandler(ficha_puesto_callback, pattern=r"^ficha:puesto:")],
+            FICHA_FECHA: [
+                CallbackQueryHandler(ficha_back_callback, pattern=r"^ficha:back:"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_fecha)],
+            FICHA_HORA: [
+                CallbackQueryHandler(ficha_back_callback, pattern=r"^ficha:back:"),
+                CallbackQueryHandler(ficha_hora_callback, pattern=r"^ficha:hora:")],
             FICHA_PUNTO: [
+                CallbackQueryHandler(ficha_back_callback, pattern=r"^ficha:back:"),
                 CallbackQueryHandler(ficha_punto_callback, pattern=r"^ficha:punto:"),
                 MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_punto_text),
             ],
             FICHA_HORA_MANUAL: [
+                CallbackQueryHandler(ficha_back_callback, pattern=r"^ficha:back:"),
                 MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_hora_manual)
             ],
-            FICHA_LIDER: [MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_lider)],
-            FICHA_CONFIRMAR: [CallbackQueryHandler(ficha_confirm_callback, pattern=r"^ficha:(confirm|restart|cancel)$")],
+            FICHA_LIDER: [
+                CallbackQueryHandler(ficha_back_callback, pattern=r"^ficha:back:"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, ficha_lider)],
+            FICHA_CONFIRMAR: [CallbackQueryHandler(
+                ficha_confirm_callback,
+                pattern=r"^ficha:(confirm|corregir|restart|cancel)$")],
+            FICHA_CORREGIR: [CallbackQueryHandler(
+                ficha_edit_callback, pattern=r"^ficha:edit:")],
         },
         fallbacks=[CommandHandler("cancelar", cmd_cancelar)],
         allow_reentry=True,
@@ -1939,10 +2206,19 @@ def build_handlers():
             CallbackQueryHandler(ofrezco_start, pattern=r"^menu:ofrezco$"),
         ],
         states={
-            REC_EDAD: [MessageHandler(filters.TEXT & ~filters.COMMAND, ofrezco_edad)],
-            REC_ESCOLARIDAD: [CallbackQueryHandler(ofrezco_escolaridad, pattern=r"^ofrezco:esc:")],
-            REC_TURNO: [CallbackQueryHandler(ofrezco_turno, pattern=r"^ofrezco:turno:")],
-            REC_COLONIA: [MessageHandler(filters.TEXT & ~filters.COMMAND, ofrezco_colonia)],
+            REC_EDAD: [
+                CallbackQueryHandler(ofrezco_edad, pattern=r"^ofrezco:edad:"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, ofrezco_edad)],
+            REC_ESCOLARIDAD: [
+                CallbackQueryHandler(ofrezco_back_callback, pattern=r"^ofrezco:back:"),
+                CallbackQueryHandler(ofrezco_escolaridad, pattern=r"^ofrezco:esc:")],
+            REC_TURNO: [
+                CallbackQueryHandler(ofrezco_back_callback, pattern=r"^ofrezco:back:"),
+                CallbackQueryHandler(ofrezco_turno, pattern=r"^ofrezco:turno:")],
+            REC_COLONIA: [
+                CallbackQueryHandler(ofrezco_back_callback, pattern=r"^ofrezco:back:"),
+                CallbackQueryHandler(ofrezco_colonia, pattern=r"^ofrezco:colonia:"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, ofrezco_colonia)],
         },
         fallbacks=[CommandHandler("cancelar", cmd_cancelar)],
         allow_reentry=True,
