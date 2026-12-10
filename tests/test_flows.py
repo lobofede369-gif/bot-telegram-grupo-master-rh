@@ -895,7 +895,7 @@ async def main():
     _kb_s = H.reply_keyboard(999)
     check(
         "teclado Santiago trae Resumen extra",
-        _kb_buttons(_kb_s)[-1] == "📊 Resumen del día" and len(_kb_buttons(_kb_s)) == 7,
+        _kb_buttons(_kb_s)[-2:] == ["📊 Resumen del día", "🏭 Fichas de hoy"] and len(_kb_buttons(_kb_s)) == 8,
     )
 
     # 12c. /ayuda: texto corto + pie de menú con teclado.
@@ -977,7 +977,9 @@ async def main():
         self._bot_user = _u
         return _u
 
-    _app = _AppBuilder().token("123:TESTTESTTESTTESTTESTTESTTESTTEST").build()
+    from persistence import StorePersistence as _StorePersistence
+    _app = (_AppBuilder().token("123:TESTTESTTESTTESTTESTTESTTESTTEST")
+            .persistence(_StorePersistence()).build())
     object.__setattr__(_app.bot, "send_message", _fake_send.__get__(_app.bot))
     object.__setattr__(_app.bot, "edit_message_text", _fake_edit.__get__(_app.bot))
     object.__setattr__(_app.bot, "answer_callback_query",
@@ -1777,7 +1779,7 @@ async def main():
     bot.sent.clear()
     _noche = _dt2.datetime.combine(_hoy, _dt2.time(19, 0), tzinfo=H.TZ_CDMX)
     _enviados = await H.maybe_send_candidato_reminders(bot, now=_noche)
-    check("recordatorio noche anterior + día 2", _enviados == 2)
+    check("recordatorio noche anterior + día 2 + aviso Santiago", _enviados == 3 and any(c == 999 and "Día 2" in t for c, t in bot.sent))
     _enviados2 = await H.maybe_send_candidato_reminders(bot, now=_noche)
     check("recordatorios no se duplican", _enviados2 == 0)
     _res = H.build_resumen_text(_hoy)
@@ -1915,6 +1917,32 @@ async def main():
           and "Carrizalejo" in (ctx.user_data["ficha"].get("colonia") or ""))
     upd, m = msg_update(_u444, "/cancelar")
     await H.cmd_cancelar(upd, ctx)
+
+    # Mejoras 2026-12-09: fichas hoy, persistencia, guía nuevo
+    _hoy_iso = _dt2.datetime.now(H.TZ_CDMX).isoformat(timespec="seconds")
+    H.save_fichas([
+        {"nombre": "Ana Hoy", "empresa": "Lenovo", "puesto": "Ayudante General",
+         "reclutador": "Mari", "hora": "6:30 a. m.", "punto": "Agencia HUNTER7",
+         "telegram_id": 444, "enviado_en": _hoy_iso},
+        {"nombre": "Luis Hoy", "empresa": "Lenovo", "reclutador": "Mari",
+         "telegram_id": 444, "enviado_en": _hoy_iso},
+        {"nombre": "Eva Hoy", "empresa": "CEDIS Salinas", "reclutador": "Yuvitza",
+         "telegram_id": 444, "enviado_en": _hoy_iso},
+    ])
+    _fh = H.build_fichas_hoy_text()
+    check("fichas hoy por empresa agrupa y cuenta",
+          "Lenovo: 2" in _fh and "CEDIS Salinas: 1" in _fh and "Ana Hoy" in _fh)
+    check("botón fichas hoy intención", H.MENU_BUTTONS[H.BTN_FICHAS_HOY] == "fichashoy"
+          and H.detectar_intencion("fichas de hoy") == "fichashoy")
+    _convs = H.build_handlers()
+    _persistentes = [h for h in _convs if getattr(h, "persistent", False)]
+    check("3 conversaciones persistentes con nombre",
+          sorted(h.name for h in _persistentes) == ["ficha", "ofrezco", "registro"])
+    check("ayuda trae guía para nuevos",
+          "¿Eres nuevo/a?" in H.AYUDA_TEXT and "Qué NO prometer" in H.AYUDA_TEXT
+          and "Checklist antes de la cita" in H.AYUDA_TEXT)
+    check("resultado filtro trae qué decir y checklist",
+          "Qué decirle al candidato" in _todo and "Checklist antes de la cita" in _todo)
 
     print()
     if FAILURES:

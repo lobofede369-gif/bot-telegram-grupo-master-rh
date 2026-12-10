@@ -952,6 +952,38 @@ check("Soriana Transportes no es CEDIS", _routes.detectar_empresa("ruta Soriana 
 check("ASPEN Santa Catarina sin ruta inventada", "No tengo ruta verificada" in _routes.texto_ruta("ASPEN", "ruta ASPEN en Santa Catarina"))
 check("ALCO rutas verificadas", "Salinas Alternativa" in _routes.texto_ruta("ALCO", "ruta ALCO en Ciénega"))
 
+# --- Mejoras 2026-12-09: persistencia PTB + diagnóstico Supabase + guía ---
+import asyncio as _asyncio, base64 as _b64, json as _json
+from persistence import StorePersistence as _SP
+async def _persist_roundtrip():
+    _p1 = _SP()
+    await _p1.update_user_data(444, {"ficha": {"nombre": "Ana"}, "qa_last": 1.5})
+    await _p1.update_conversation("ficha", (444, 444), 6)
+    await _p1.update_conversation("ofrezco", (444, 444), 19)
+    _p2 = _SP()  # simula reinicio de Render
+    return (await _p2.get_user_data(), await _p2.get_conversations("ficha"),
+            await _p2.get_conversations("ofrezco"))
+_ud, _cf, _co = _asyncio.run(_persist_roundtrip())
+check("persistencia PTB sobrevive reinicio (user_data)",
+      _ud.get(444, {}).get("ficha", {}).get("nombre") == "Ana")
+check("persistencia PTB sobrevive reinicio (conversaciones)",
+      _cf.get((444, 444)) == 6 and _co.get((444, 444)) == 19)
+def _jwt(role):
+    _h = _b64.urlsafe_b64encode(b'{"alg":"HS256"}').decode().rstrip("=")
+    _pl = _b64.urlsafe_b64encode(_json.dumps({"role": role}).encode()).decode().rstrip("=")
+    return f"{_h}.{_pl}.firma"
+check("diagnóstico detecta service_role sin exponer clave",
+      _store.supabase_key_role(_jwt("service_role")) == "service_role")
+check("diagnóstico detecta anon",
+      _store.supabase_key_role(_jwt("anon")) == "anon")
+_diag = _store.supabase_diagnostic()
+check("diagnóstico sin configurar es seguro",
+      _diag["configured"] is False and "SUPABASE" in _diag["detail"])
+from texts import GUIA_NUEVO_TEXT as _guia
+check("guía nuevo paso a paso completa",
+      all(t in _guia for t in ("¿Qué empresa le ofrezco?", "Qué decirle",
+          "Qué NO prometer", "Checklist antes de la cita", "día 2")))
+
 print()
 if FAILURES:
     print(f"{len(FAILURES)} FALLAS: {FAILURES}")
