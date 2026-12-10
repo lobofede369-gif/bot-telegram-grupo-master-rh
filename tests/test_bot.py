@@ -42,7 +42,7 @@ check("ciudad corta inválida", not valid_ciudad("Ap"))
 # --- Validadores: ficha ---
 check("edad 20 válida", valid_edad("20"))
 check("edad 17 inválida", not valid_edad("17"))
-check("edad 71 inválida", not valid_edad("71"))
+check("edad 71 válida (ASPEN 18+ sin límite)", valid_edad("71"))
 check("edad con texto inválida", not valid_edad("veinte"))
 check("teléfono 10 dígitos válido", valid_telefono("8116977931"))
 check("teléfono +52 válido", valid_telefono("+52 81 2014 9052"))
@@ -64,7 +64,7 @@ check("hora 9:30 válida", normalizar_hora("9:30") == "9:30 a. m.")
 check("hora 9:30 a.m. válida", normalizar_hora("9:30 a.m.") == "9:30 a. m.")
 check("hora 09:30 am válida", normalizar_hora("09:30 am") == "9:30 a. m.")
 check("hora con texto inválida", normalizar_hora("mañana") is None)
-check("hora 13:00 inválida", normalizar_hora("13:00") is None)
+check("hora 13:00 es 1:00 p. m.", normalizar_hora("13:00") == "1:00 p. m.")
 check("hora 9:3 inválida", normalizar_hora("9:3") is None)
 
 # --- Formato de ficha ---
@@ -927,6 +927,30 @@ check(
     "supabase_schema.sql trae training_step",
     "training_step" in _sql,
 )
+
+# --- Regresiones bug hunt 2026-12-09 ---
+check("edad -25 inválida", not valid_edad("-25"))
+check("edad 1a8 inválida", not valid_edad("1a8"))
+check("teléfono 13 dígitos cualquiera inválido", not valid_telefono("1234567890123"))
+check("teléfono +52 1 válido", valid_telefono("+52 1 81 1234 5678"))
+check("hora pm válida", normalizar_hora("6:30 pm") == "6:30 p. m.")
+check("nombre inicial inválido", not valid_nombre("Juan P"))
+from validation import format_ficha as _ff
+check("ficha Panduit formato Lenovo/Connect.hr sin líder Nidia",
+      "Connect.hr" in _ff({"empresa": "Panduit"}) and "NIDIA" not in _ff({"empresa": "Panduit"}))
+check("ficha Brembo sin líder inventado", "LIDER" not in _ff({"empresa": "Brembo Caliper"}))
+check("ficha CEDIS con líder Nidia", "NIDIA RAMÍREZ" in _ff({"empresa": "CEDIS Salinas"}))
+check("ficha NIDEC trae campos largos", "Papelería completa" in _ff({"empresa": "NIDEC"}))
+from companies import recomendar as _rec, puesto_sugerido as _ps
+check("12h solo NIDEC/Indalum", [c for c, _ in _rec(30, 2, "12h", "Apodaca", sexo="hombre")] == ["NIDEC", "INDALUM"])
+check("rotativo excluye Lenovo", "LENOVO" not in [c for c, _ in _rec(30, 2, "rotativo", "Apodaca")])
+check("fijo Valle del Roble con ruta da Lenovo", [c for c, _ in _rec(30, 1, "fijo", "Valle del Roble", requiere_ruta=True)] == ["LENOVO"])
+check("Panduit rotativo puesto Planta 3", _ps("PANDUIT", "ensamble", "rotativo") == "Ayudante General Planta 3")
+import routes as _routes
+check("alcohol no detecta ALCO", _routes.detectar_empresa("ruta alcohol en Apodaca") is None)
+check("Soriana Transportes no es CEDIS", _routes.detectar_empresa("ruta Soriana Transportes") is None)
+check("ASPEN Santa Catarina sin ruta inventada", "No tengo ruta verificada" in _routes.texto_ruta("ASPEN", "ruta ASPEN en Santa Catarina"))
+check("ALCO rutas verificadas", "Salinas Alternativa" in _routes.texto_ruta("ALCO", "ruta ALCO en Ciénega"))
 
 print()
 if FAILURES:

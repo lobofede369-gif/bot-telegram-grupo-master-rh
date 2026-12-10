@@ -8,6 +8,9 @@ import json
 import os
 import sys
 import tempfile
+import datetime
+from zoneinfo import ZoneInfo
+FECHA_FUTURA = (datetime.datetime.now(ZoneInfo('America/Mexico_City')).date() + datetime.timedelta(days=7)).strftime('%d/%m')
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -264,7 +267,7 @@ async def main():
     upd, m = msg_update(user, "mañana")
     state = await H.ficha_fecha(upd, ctx)
     check("fecha inválida se rechaza", state == H.FICHA_FECHA)
-    upd, m = msg_update(user, "02/12")
+    upd, m = msg_update(user, FECHA_FUTURA)
     state = await H.ficha_fecha(upd, ctx)
     check("fecha válida -> HORA", state == H.FICHA_HORA)
     upd, m = query_update(user, "ficha:hora:9:00")
@@ -317,7 +320,7 @@ async def main():
     upd, m = query_update(user, "ficha:puesto:Picker")
     state = await H.ficha_puesto_callback(upd, ctx)
     check("ficha CEDIS puesto -> FECHA", state == H.FICHA_FECHA)
-    upd, m = msg_update(user, "03/12")
+    upd, m = msg_update(user, FECHA_FUTURA)
     state = await H.ficha_fecha(upd, ctx)
     check("ficha CEDIS fecha salta HORA y va a PUNTO", state == H.FICHA_PUNTO)
     check("ficha CEDIS sugiere Villas del Arco", any(
@@ -361,7 +364,7 @@ async def main():
     upd, m = query_update(user, "ficha:puesto:Maniobras de armado")
     state = await H.ficha_puesto_callback(upd, ctx)
     check("ficha CEDIS puesto -> FECHA", state == H.FICHA_FECHA)
-    upd, m = msg_update(user, "03/12")
+    upd, m = msg_update(user, FECHA_FUTURA)
     state = await H.ficha_fecha(upd, ctx)
     check("ficha CEDIS desconocida va a PUNTO", state == H.FICHA_PUNTO)
     check("ficha CEDIS desconocida deriva a Santiago", any(
@@ -410,7 +413,7 @@ async def main():
     ))
     upd, m = query_update(user, "ficha:puesto:Ayudante General")
     state = await H.ficha_puesto_callback(upd, ctx)
-    upd, m = msg_update(user, "04/12")
+    upd, m = msg_update(user, FECHA_FUTURA)
     state = await H.ficha_fecha(upd, ctx)
     check("ficha Lenovo fecha -> HORA", state == H.FICHA_HORA)
     upd, m = query_update(user, "ficha:hora:10:00")
@@ -448,7 +451,7 @@ async def main():
     state = await H.ficha_empresa_callback(upd, ctx)
     upd, m = query_update(user, "ficha:puesto:Picker")
     state = await H.ficha_puesto_callback(upd, ctx)
-    upd, m = msg_update(user, "03/12")
+    upd, m = msg_update(user, FECHA_FUTURA)
     state = await H.ficha_fecha(upd, ctx)
     check("ficha Félix va a PUNTO", state == H.FICHA_PUNTO)
     check("ficha Félix sugiere Pueblo Nuevo", any(
@@ -525,7 +528,7 @@ async def main():
     state = await H.ficha_empresa_callback(upd, ctx)
     upd, m = query_update(user, "ficha:puesto:Picker")
     state = await H.ficha_puesto_callback(upd, ctx)
-    upd, m = msg_update(user, "05/12")
+    upd, m = msg_update(user, FECHA_FUTURA)
     state = await H.ficha_fecha(upd, ctx)
     check("ficha retomada fecha -> PUNTO", state == H.FICHA_PUNTO)
     check("ficha retomada sugiere Santa Clara 6:40", any(
@@ -1108,7 +1111,7 @@ async def main():
             any("7 de 10 · 📅 ¿Qué fecha" in t for _, t in _texts()),
         )
         _SENT.clear()
-        await _feed(_msg(14, "05/12"))
+        await _feed(_msg(14, FECHA_FUTURA))
         check(
             "despachador: fecha sugiere punto CEDIS",
             any("Punto y hora de la cita" in t for _, t in _texts()),
@@ -1479,7 +1482,7 @@ async def main():
     await H.ficha_empresa_callback(upd, ctx)
     upd, m = query_update(_u444, "ficha:puesto:Ayudante General")
     await H.ficha_puesto_callback(upd, ctx)
-    upd, m = msg_update(_u444, "03/12")
+    upd, m = msg_update(_u444, FECHA_FUTURA)
     await H.ficha_fecha(upd, ctx)
     upd, m = query_update(_u444, "ficha:hora:9:00")
     state = await H.ficha_hora_callback(upd, ctx)
@@ -1515,7 +1518,7 @@ async def main():
     await H.ficha_empresa_callback(upd, ctx)
     upd, m = query_update(_u444, "ficha:puesto:Picker")
     await H.ficha_puesto_callback(upd, ctx)
-    upd, m = msg_update(_u444, "03/12")
+    upd, m = msg_update(_u444, FECHA_FUTURA)
     state = await H.ficha_fecha(upd, ctx)
     check("ficha CEDIS llega a PUNTO con sugerencia", state == H.FICHA_PUNTO)
     upd, m = query_update(_u444, "ficha:punto:autozone")
@@ -1548,7 +1551,7 @@ async def main():
     await H.ficha_empresa_callback(upd, ctx)
     upd, m = query_update(_u444, "ficha:puesto:Picker")
     await H.ficha_puesto_callback(upd, ctx)
-    upd, m = msg_update(_u444, "03/12")
+    upd, m = msg_update(_u444, FECHA_FUTURA)
     await H.ficha_fecha(upd, ctx)
     upd, m = query_update(_u444, "ficha:punto:otro")
     state = await H.ficha_punto_callback(upd, ctx)
@@ -1586,7 +1589,7 @@ async def main():
     await H.ficha_empresa_callback(upd, ctx)
     upd, m = query_update(_u555, "ficha:puesto:Picker")
     await H.ficha_puesto_callback(upd, ctx)
-    upd, m = msg_update(_u555, "03/12")
+    upd, m = msg_update(_u555, FECHA_FUTURA)
     await H.ficha_fecha(upd, ctx)
     upd, m = query_update(_u555, "ficha:punto:otro")
     await H.ficha_punto_callback(upd, ctx)
@@ -1613,7 +1616,7 @@ async def main():
     await H.ficha_empresa_callback(upd, ctx)
     upd, m = query_update(_u444, "ficha:puesto:Picker")
     await H.ficha_puesto_callback(upd, ctx)
-    upd, m = msg_update(_u444, "03/12")
+    upd, m = msg_update(_u444, FECHA_FUTURA)
     await H.ficha_fecha(upd, ctx)
     upd, m = msg_update(_u444, "Villas del Arco")
     state = await H.ficha_punto_text(upd, ctx)
@@ -1696,7 +1699,7 @@ async def main():
     await H.ficha_empresa_callback(upd, ctx)
     upd, m = query_update(_u444, "ficha:puesto:Ayudante General")
     await H.ficha_puesto_callback(upd, ctx)
-    upd, m = msg_update(_u444, "03/12")
+    upd, m = msg_update(_u444, FECHA_FUTURA)
     await H.ficha_fecha(upd, ctx)
     upd, m = query_update(_u444, "ficha:hora:9:00")
     await H.ficha_hora_callback(upd, ctx)
