@@ -190,7 +190,9 @@ GUIDE_KNOWLEDGE = "9 empresas listas. Agencias: Grupo Master RH=NIDEC,DALTILE; H
 def main_menu_text(nombre: str) -> str:
     return (
         f"¡Hola, {nombre}! 👋 Soy {BOT_DISPLAY_NAME} 😊\n"
-        "Estoy aquí para ayudarte a reclutar para Grupo Master RH 💪\n\n"
+        "Estoy aquí para ayudarte a reclutar para Grupo Master RH 💪\n"
+        "🌱 ¿Primera vez? Toca ❓ Ayuda y te guío paso a paso, sin "
+        "necesitar saber de empresas 😊\n\n"
         "¿Qué necesitas hoy? 👇"
     )
 
@@ -200,4 +202,55 @@ NOT_REGISTERED_TEXT = (
     "Si eres reclutador del equipo, pídele a Santiago que te registre y vuelve "
     "a escribirme. Para que te registre, pásale tu ID de Telegram con el "
     "comando /miid."
+)
+
+# ---------------------------------------------------------------------------
+# Guía para reclutadores nuevos: sin saber nada de las empresas, paso a
+# paso. Sin datos ni pagos nuevos: solo cómo trabajar.
+# ---------------------------------------------------------------------------
+QUE_DECIR_TEXT = (
+    "💬 Qué decirle al candidato (copia y adapta):\n"
+    "«Hola, soy [tu nombre], reclutador/a de Grupo Master RH. Tengo una "
+    "vacante que te puede quedar. ¿Me pasas tu edad, colonia, escolaridad "
+    "y si tienes experiencia? Con eso te confirmo empresa, sueldo, turno "
+    "y transporte, sin compromiso 😊»"
+)
+
+NO_PROMETER_TEXT = (
+    "🚫 Qué NO prometer nunca:\n"
+    "• Sueldo libre si dice bruto/antes de impuestos.\n"
+    "• Turno fijo si la empresa rota, ni transporte si no hay ruta.\n"
+    "• «Sin examen médico» salvo ALCO (Lenovo solo vista, CEDIS sin ayuno).\n"
+    "• Fecha de pago o dato que diga «se confirma con coordinación».\n"
+    "• Parada, hora o punto que el bot no te haya confirmado."
+)
+
+CHECKLIST_CITA_TEXT = (
+    "✅ Checklist antes de la cita:\n"
+    "☐ Papelería completa en copias + INE vigente en físico\n"
+    "☐ Solicitud elaborada/llena si la piden\n"
+    "☐ Confirmó que puede llegar al punto (estar 10 min antes)\n"
+    "☐ Ayuno/lentes si su empresa los pide\n"
+    "☐ Sabe por qué agencia va y a quién avisar al llegar\n"
+    "☐ Confirmación noche anterior y 20 min antes"
+)
+
+GUIA_NUEVO_TEXT = (
+    "🌱 ¿Eres nuevo/a? No necesitas saber de empresas, yo te guío 😊\n\n"
+    "1️⃣ Publica o comenta buscando interesados (tú, en tus redes).\n"
+    "2️⃣ Cuando te escriban, pregúntales: edad, colonia, escolaridad, "
+    "experiencia y turno que buscan.\n"
+    "3️⃣ Toca 🤔 ¿Qué empresa le ofrezco? y responde con botones: te digo "
+    "la empresa exacta que le queda, con sueldo y prestaciones.\n"
+    "4️⃣ Cuéntale solo lo que dice la tarjeta de esa empresa.\n"
+    "5️⃣ Si acepta, toca 📅 Agendar ficha: te pido los datos uno por uno "
+    "y se la mando a Santiago.\n"
+    "6️⃣ Confírmale punto, hora y papelería. Recuérdale noche anterior "
+    "y 20 min antes.\n"
+    "7️⃣ Confirma que llegó y que se presentó el día 2: ahí se valida "
+    "tu pago 💰\n\n"
+    + QUE_DECIR_TEXT + "\n\n"
+    + NO_PROMETER_TEXT + "\n\n"
+    + CHECKLIST_CITA_TEXT + "\n\n"
+    "¿Duda en cualquier paso? Escríbeme normal, como si platicáramos 💬"
 )

@@ -25,6 +25,8 @@ from telegram.ext import Application
 import config
 from handlers import (build_handlers, maybe_send_candidato_reminders,
                       maybe_send_ficha_reminders, maybe_send_nightly_resumen)
+from persistence import StorePersistence
+from store import supabase_diagnostic
 
 logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
@@ -49,8 +51,17 @@ async def _error_handler(update, context) -> None:
 
 
 def build_application() -> Application:
-    """Crea la aplicación de python-telegram-bot con todos los handlers."""
-    app = Application.builder().token(config.TELEGRAM_BOT_TOKEN).build()
+    """Crea la aplicación de python-telegram-bot con todos los handlers.
+
+    Con persistencia (StorePersistence sobre Supabase/JSON): si Render
+    se reinicia, las conversaciones a medias y los botones inline
+    siguen donde iban, no se pierde la ficha en curso."""
+    app = (
+        Application.builder()
+        .token(config.TELEGRAM_BOT_TOKEN)
+        .persistence(StorePersistence())
+        .build()
+    )
     for handler in build_handlers():
         app.add_handler(handler)
     app.add_error_handler(_error_handler)
@@ -138,6 +149,17 @@ def main() -> None:
             "Faltan variables de entorno: " + ", ".join(missing)
             + ". Revisa el README."
         )
+
+    # Diagnóstico seguro de Supabase en logs (sin URL ni clave).
+    try:
+        _diag = supabase_diagnostic()
+        logger.info(
+            "Supabase: configurado=%s clave=%s lectura_ok=%s. %s",
+            _diag["configured"], _diag["key_role"], _diag["read_ok"],
+            _diag["detail"],
+        )
+    except Exception:
+        logger.warning("Diagnóstico Supabase falló.", exc_info=True)
 
     app = build_application()
 

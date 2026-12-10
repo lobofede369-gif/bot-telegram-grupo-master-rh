@@ -19,6 +19,7 @@ Backend:
   el error y esa operación cae al JSON local: el bot nunca se cae por
   el almacenamiento.
 """
+import base64
 import json
 import logging
 import os
@@ -253,6 +254,100 @@ def reset_backend() -> None:
     _BACKEND = None
 
 
+def supabase_key_role(key: str) -> str:
+    """Tipo de clave Supabase SIN exponerla: service_role / anon /
+    secret / publishable / desconocida. Solo se lee el claim `role`
+    del JWT (no es secreto) o el prefijo de las claves nuevas."""
+    key = (key or "").strip()
+    if not key:
+        return "sin clave"
+    if key.startswith("sb_secret_"):
+        return "secret"
+    if key.startswith("sb_publishable_"):
+        return "publishable"
+    parts = key.split(".")
+    if len(parts) == 3:
+        try:
+            payload = parts[1] + "=" * (-len(parts[1]) % 4)
+            data = json.loads(base64.urlsafe_b64decode(payload))
+            role = str(data.get("role") or "").strip()
+            if role in ("service_role", "anon", "authenticated"):
+                return role
+        except Exception:
+            pass
+    return "desconocida"
+
+
+def supabase_diagnostic(probe_write: bool = False) -> dict:
+    """Diagnóstico seguro de Supabase: nunca incluye URL ni clave.
+
+    - configured: están SUPABASE_URL y SUPABASE_SERVICE_KEY.
+    - key_role: tipo de clave (service_role es la correcta; anon/
+      publishable con RLS lee vacío y no puede escribir).
+    - read_ok / write_ok: prueba real contra la tabla meta
+      (write solo si probe_write: escribe y borra una clave de
+      diagnóstico). None = no se probó.
+    - detail: explicación corta y segura para logs/Santiago.
+    """
+    url, key = config.supabase_config()
+    diag = {
+        "configured": bool(url and key),
+        "backend": "supabase" if (url and key) else "json_local",
+        "key_role": supabase_key_role(key) if key else "sin clave",
+        "read_ok": None,
+        "write_ok": None,
+        "detail": "",
+    }
+    if not diag["configured"]:
+        diag["detail"] = (
+            "Supabase no configurado: faltan SUPABASE_URL y/o "
+            "SUPABASE_SERVICE_KEY; se usa JSON local (se pierde en "
+            "redeploy de Render)."
+        )
+        return diag
+    backend = SupabaseBackend(url, key)
+    try:
+        resp = backend._client.get(
+            f"{backend.url}/rest/v1/meta",
+            params={"select": "clave", "limit": 1},
+            headers=backend._headers(),
+        )
+        diag["read_ok"] = resp.status_code == 200
+        if not diag["read_ok"]:
+            diag["detail"] = f"Lectura Supabase falló (HTTP {resp.status_code})."
+    except Exception as exc:
+        diag["read_ok"] = False
+        diag["detail"] = f"Lectura Supabase falló ({type(exc).__name__})."
+    if probe_write:
+        try:
+            backend._upsert(
+                "meta",
+                [{"clave": "__diagnostico__", "valor": "ok"}],
+                "clave",
+            )
+            backend._delete("meta", "clave=eq.__diagnostico__")
+            diag["write_ok"] = True
+        except Exception as exc:
+            diag["write_ok"] = False
+            diag["detail"] = (
+                f"Escritura Supabase falló ({type(exc).__name__}). "
+                "Si la clave es anon/publishable, es RLS: se necesita "
+                "la service_role (Settings → API)."
+            )
+    if not diag["detail"]:
+        if diag["key_role"] in ("anon", "publishable", "authenticated"):
+            diag["detail"] = (
+                f"La clave es {diag['key_role']}, no service_role: con "
+                "RLS puede leer vacío y fallar al escribir. Cambia "
+                "SUPABASE_SERVICE_KEY por la service_role."
+            )
+        elif diag["key_role"] in ("service_role", "secret"):
+            diag["detail"] = "Clave correcta (service_role/secret)."
+        else:
+            diag["detail"] = "Tipo de clave no reconocido; verifica que sea service_role."
+    return diag
+
+
 def get_backend():
     """Supabase si están las dos variables, si no JSON local."""
     global _BACKEND
@@ -260,7 +355,16 @@ def get_backend():
         url, key = config.supabase_config()
         if url and key:
             _BACKEND = SupabaseBackend(url, key)
-            logger.info("Backend de memoria: Supabase.")
+            logger.info(
+                "Backend de memoria: Supabase (clave tipo %s).",
+                supabase_key_role(key),
+            )
+            if supabase_key_role(key) in ("anon", "publishable", "authenticated"):
+                logger.warning(
+                    "SUPABASE_SERVICE_KEY parece anon/publishable, no "
+                    "service_role: con RLS las escrituras pueden fallar "
+                    "y las lecturas venir vacías."
+                )
         else:
             _BACKEND = LocalBackend()
             logger.info("Backend de memoria: JSON local.")

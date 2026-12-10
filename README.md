@@ -72,6 +72,17 @@ de 2026.
      el reclutador toca el borrador, el conteo se reinicia. El reloj de
      estos recordatorios es el mismo ping de /health del resumen
      nocturno.
+   - Noche anterior y día 2: al reclutador se le recuerda confirmar la
+     cita y la asistencia; cuando el candidato cumple día 2, Santiago
+     también recibe aviso automático 🎉 (una vez por ficha).
+9. **Para reclutadores nuevos** 🌱: ❓ Ayuda trae la guía paso a paso
+   desde cero (qué preguntar, qué decirle al candidato, qué NO
+   prometer y checklist de papelería/cita). Las tarjetas de empresa y
+   el resultado del filtrado repiten qué decir, qué no prometer y el
+   checklist, para que cualquiera pueda reclutar sin saber de empresas.
+10. **Santiago ve las fichas de hoy por empresa** con el botón
+    🏭 Fichas de hoy o /fichashoy, y el estado de Supabase con
+    /diagnostico (tipo de clave y lectura/escritura, sin secretos).
 
 En los grupos solo responde a comandos y a menciones directas. No publica
 en grupos ni busca candidatos.
@@ -90,7 +101,9 @@ Supabase falla.
    archivo `supabase_schema.sql` completo → **Run**. Crea 5 tablas:
    `registered`, `recruiters`, `fichas`, `ficha_drafts` y `meta` (la
    tabla `meta` guarda valores como la fecha del último resumen
-   nocturno, para no mandarlo dos veces).
+   nocturno, para no mandarlo dos veces, y también el estado de las
+   conversaciones PTB: si Render se reinicia, ficha/registro/filtrado
+   a medias y los botones inline siguen donde iban).
 3. En Render (servicio → **Environment**) agrega:
    - `SUPABASE_URL` = `https://<tu-proyecto>.supabase.co`
    - `SUPABASE_SERVICE_KEY` = la clave `service_role` (Settings → API).
@@ -217,13 +230,15 @@ propia clave como variable de entorno:
 | `/miid` | cualquiera | Muestra tu ID de Telegram |
 | `/registrar <id> [nombre]` | solo Santiago | Da acceso a un reclutador |
 | `/resumen` | solo Santiago | Resumen del día (fichas, capacitación, borradores, estimado de la semana); también se manda solo cada noche a las 21:00 CDMX |
+| `/fichashoy` | solo Santiago | Fichas enviadas hoy agrupadas por empresa 🏭 |
+| `/diagnostico` | solo Santiago | Estado de Supabase sin secretos: tipo de clave, lectura y escritura 🩺 |
 | `/ayuda` | registrado | Qué hace el bot + ejemplos de preguntas |
 | `/cancelar` | en conversación | Cancela lo que estés haciendo |
 
 En el chat privado siempre hay un **teclado de botones** abajo, simple
 y en este orden: 🏭 Vacantes, 📋 Nueva ficha, 🤔 ¿Qué empresa le
 ofrezco?, 📊 Mi avance, ❓ Ayuda y 🎓 Capacitación (Santiago ve además
-📊 Resumen del día): no hace falta acordarse de
+📊 Resumen del día y 🏭 Fichas de hoy): no hace falta acordarse de
 ningún comando. También se puede escribir normal: "quiero hacer una
 ficha", "quiero capacitarme", "qué vacantes hay", "cuánto llevo
 ganado" o "ayuda" arrancan el flujo. Las preguntas de verdad
@@ -253,7 +268,10 @@ validation.py     Validadores y formato de ficha
 memory.py         Memoria: borrador de ficha, avance, fichas y dinero
                   estimado del reclutador (solo cifras del reclutador)
 store.py          Almacenamiento: JSON local o Supabase (según variables),
-                  con respaldo a JSON local si Supabase falla
+                  con respaldo a JSON local si Supabase falla; diagnóstico
+                  seguro de la clave (service_role vs anon, sin valores)
+persistence.py    Persistencia PTB sobre store/meta: conversaciones y
+                  user_data sobreviven reinicios de Render
 supabase_schema.sql  Tablas de Supabase para la memoria (5 tablas)
 data/             registered.json (allowlist), recruiters.json, fichas.json,
                   drafts.json (borradores de ficha), meta.json (valores

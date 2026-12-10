@@ -36,6 +36,7 @@ from memory import (
     next_missing_field,
     texto_avance,
     texto_dinero,
+    ficha_fecha_cdmx,
     texto_resumen,
 )
 from companies import (AGENCIAS, CLAVE_POR_NOMBRE, EMPRESAS, EMOJI_AGENCIA,
@@ -52,9 +53,14 @@ from store import (
     save_draft,
     set_meta,
     set_training_step,
+    supabase_diagnostic,
 )
 from texts import (
     BOT_DISPLAY_NAME,
+    CHECKLIST_CITA_TEXT,
+    GUIA_NUEVO_TEXT,
+    NO_PROMETER_TEXT,
+    QUE_DECIR_TEXT,
     COMPANY_PAGES,
     PAPELERIA_GENERAL,
     NOT_REGISTERED_TEXT,
@@ -187,6 +193,7 @@ BTN_VAC = "🏭 Vacantes"
 BTN_AVANCE = "📊 Mi avance"
 BTN_AYUDA = "❓ Ayuda"
 BTN_RESUMEN = "📊 Resumen del día"
+BTN_FICHAS_HOY = "🏭 Fichas de hoy"
 BTN_OFREZCO = "🤔 ¿Qué empresa le ofrezco?"
 
 # Texto exacto del botón -> flujo que arranca.
@@ -197,6 +204,7 @@ MENU_BUTTONS = {
     BTN_AVANCE: "avance",
     BTN_AYUDA: "ayuda",
     BTN_RESUMEN: "resumen",
+    BTN_FICHAS_HOY: "fichashoy",
     BTN_OFREZCO: "ofrezco",
 }
 
@@ -213,7 +221,8 @@ def reply_keyboard(user_id: int) -> ReplyKeyboardMarkup:
         [KeyboardButton(BTN_CAP)],
     ]
     if is_santiago(user_id):
-        rows.append([KeyboardButton(BTN_RESUMEN)])
+        rows.append([KeyboardButton(BTN_RESUMEN),
+                     KeyboardButton(BTN_FICHAS_HOY)])
     return ReplyKeyboardMarkup(
         rows, resize_keyboard=True, one_time_keyboard=False
     )
@@ -221,8 +230,8 @@ def reply_keyboard(user_id: int) -> ReplyKeyboardMarkup:
 
 MENU_FOOTER_TEXT = "😊 ¿Qué más necesitas?"
 
-AYUDA_TEXT = (
-    "¡Claro! 😊 Esto es lo que puedo hacer por ti:\n"
+AYUDA_TEXT = GUIA_NUEVO_TEXT + "\n\n" + (
+    "😊 Esto es lo que puedo hacer por ti:\n"
     "• 🏭 Vacantes — las 9 empresas por agencia, con sueldo y tu pago\n"
     "• 📋 Nueva ficha — te pido los datos uno por uno y se la mando a Santiago\n"
     "• 🤔 ¿Qué empresa le ofrezco? — preguntas rápidas con botones y te filtro la empresa exacta\n"
@@ -292,6 +301,11 @@ _INTENCIONES: list[tuple[str, list[str], set[str]]] = [
             "cuanto gano", "cuanto voy ganando", "cuanto me van a pagar",
         ],
         {"avance"},
+    ),
+    (
+        "fichashoy",
+        ["fichas de hoy", "fichas hoy", "fichas por empresa"],
+        set(),
     ),
     (
         "resumen",
@@ -390,6 +404,8 @@ async def _start_flow(intent: str, update, context) -> None:
         await cmd_ayuda(update, context)
     elif intent == "resumen":
         await cmd_resumen(update, context)
+    elif intent == "fichashoy":
+        await cmd_fichas_hoy(update, context)
     elif intent == "ofrezco":
         state = await ofrezco_start(update, context)
         _record_conversation_state(_OFREZCO_CONV, update, state)
@@ -457,6 +473,7 @@ def company_back_keyboard(clave: str | None = None) -> InlineKeyboardMarkup:
 
 VACANTES_INTRO = (
     "🏭 ¡Vacantes listas para trabajar! Son 9 empresas ✨\n"
+    "🌱 ¿No sabes cuál ofrecer? Toca 🤔 ¿Qué empresa le ofrezco? y yo filtro por ti.\n"
     "Elige la agencia y te muestro todo 👇\n"
     "💙 Grupo Master RH · 🧡 Human Element · 🔧 JS Service · "
     "🦁 HUNTER7 · 🤝 Connect.hr"
@@ -470,6 +487,8 @@ def santiago_menu_text() -> str:
         "• /registrar <id de Telegram> [nombre] — da acceso a un reclutador\n"
         "• /resumen — resumen del día (también te lo mando solo a las "
         "9 de la noche)\n"
+        "• /fichashoy — fichas de hoy por empresa 🏭\n"
+        "• /diagnostico — estado de Supabase (sin secretos) 🩺\n"
         "• /miid — ver tu propio ID\n\n"
         "Los reclutadores usan: /capacitacion, /vacantes, /ficha, "
         "/avance, /registrarme, /ayuda."
@@ -531,6 +550,73 @@ async def cmd_resumen(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         )
         return
     await update.message.reply_text(build_resumen_text())
+
+
+def build_fichas_hoy_text(today=None, fichas=None) -> str:
+    """🏭 Fichas enviadas hoy (CDMX), agrupadas por empresa."""
+    if today is None:
+        today = datetime.datetime.now(TZ_CDMX).date()
+    hoy = [f for f in (load_fichas() if fichas is None else fichas)
+           if ficha_fecha_cdmx(f) == today]
+    if not hoy:
+        return "🏭 Hoy todavía no hay fichas enviadas 😴"
+    por_empresa: dict[str, list] = {}
+    for f in hoy:
+        por_empresa.setdefault(f.get("empresa") or "Sin empresa", []).append(f)
+    lines = [f"🏭 Fichas de hoy por empresa ({len(hoy)} en total):", ""]
+    for empresa in sorted(por_empresa):
+        fs = por_empresa[empresa]
+        lines.append(f"• {empresa}: {len(fs)}")
+        for f in fs:
+            detalle = str(f.get("nombre") or "Sin nombre")
+            if f.get("puesto"):
+                detalle += f" — {f['puesto']}"
+            if f.get("reclutador"):
+                detalle += f" · reclutador: {f['reclutador']}"
+            if f.get("hora"):
+                detalle += f" · {f['hora']}"
+            if f.get("punto"):
+                detalle += f" en {f['punto']}"
+            lines.append(f"  – {detalle}")
+    texto = "\n".join(lines)
+    if len(texto) > 4000:
+        texto = texto[:3950] + "\n… (lista recortada, hay más fichas)"
+    return texto
+
+
+async def cmd_fichas_hoy(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not is_santiago(update.effective_user.id):
+        await update.message.reply_text("🔒 Ese botón es solo para Santiago.")
+        return
+    if update.effective_chat.type != "private":
+        await update.message.reply_text(
+            "🏭 Las fichas de hoy se ven en privado, escríbeme directo 😊")
+        return
+    await update.message.reply_text(build_fichas_hoy_text())
+    await send_menu_footer(update.message, update.effective_user.id)
+
+
+async def cmd_diagnostico(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """🩺 Estado de Supabase para Santiago, sin URL ni clave."""
+    if not is_santiago(update.effective_user.id):
+        await update.message.reply_text("🔒 Ese comando es solo para Santiago.")
+        return
+    if update.effective_chat.type != "private":
+        await update.message.reply_text("🩺 El diagnóstico es en privado 😊")
+        return
+    diag = supabase_diagnostic(probe_write=True)
+    def _si_no(v):
+        return "✅ sí" if v is True else ("❌ no" if v is False else "—")
+    await update.message.reply_text(
+        "🩺 Diagnóstico de memoria:\n"
+        f"• Backend: {'Supabase ☁️' if diag['backend'] == 'supabase' else 'JSON local 📁'}\n"
+        f"• Supabase configurado: {_si_no(diag['configured'])}\n"
+        f"• Tipo de clave: {diag['key_role']}\n"
+        f"• Lectura: {_si_no(diag['read_ok'])}\n"
+        f"• Escritura: {_si_no(diag['write_ok'])}\n"
+        f"• {diag['detail']}"
+    )
+    await send_menu_footer(update.message, update.effective_user.id)
 
 
 async def _avisar_fin_capacitacion(context, user_id: int) -> bool:
@@ -769,6 +855,8 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     elif action == "ofrezco":
         state = await ofrezco_start(update, context)
         _record_conversation_state(_OFREZCO_CONV, update, state)
+    elif action == "fichashoy":
+        await cmd_fichas_hoy(update, context)
     elif action == "vac":
         await query.edit_message_text(
             VACANTES_INTRO, reply_markup=companies_keyboard()
@@ -825,7 +913,8 @@ async def vacantes_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         await query.edit_message_text(VACANTES_INTRO, reply_markup=companies_keyboard())
         return
     await query.edit_message_text(
-        f"{page['title']}\n\n{page['text']}",
+        f"{page['title']}\n\n{page['text']}\n\n{PAPELERIA_GENERAL}\n\n"
+        f"{QUE_DECIR_TEXT}\n\n{NO_PROMETER_TEXT}\n\n{CHECKLIST_CITA_TEXT}",
         reply_markup=company_back_keyboard(clave),
     )
 
@@ -1862,7 +1951,10 @@ async def _enviar_ficha(query, update, context, ficha) -> None:
     if sent:
         await query.edit_message_text(
             f"🎉 ¡Ya se la mandé a Santiago! ✅\n\n{ficha}\n\n"
-            "La guardé en tu historial, la ves con 📊 Mi avance."
+            "La guardé en tu historial, la ves con 📊 Mi avance.\n\n"
+            "👉 Sigue esto: confírmale al candidato punto, hora y "
+            "papelería; recuérdale noche anterior y 20 min antes; "
+            "confirma que llegó y su día 2 ✅"
         )
     else:
         await query.edit_message_text(
@@ -2127,6 +2219,12 @@ def _ofrezco_result_text(clave, motivos, filtros, idx, total) -> str:
         "",
         "📌 Antes de citar confirma papelería completa y reingreso. "
         "Si un dato dice «se confirma con coordinación», no lo prometas 🙏",
+        "",
+        QUE_DECIR_TEXT,
+        "",
+        NO_PROMETER_TEXT,
+        "",
+        CHECKLIST_CITA_TEXT,
     ]
     return "\n".join(lineas)
 
@@ -2287,14 +2385,38 @@ async def maybe_send_candidato_reminders(bot, now=None) -> int:
                 continue
             clave = (f"recordatorio_{tipo}_{uid}_{ficha.get('telefono','')}_"
                      f"{ficha.get('empresa','')}_{fecha.isoformat()}")
-            if get_meta(clave):
-                continue
-            try:
-                await bot.send_message(chat_id=int(uid), text=texto)
-                set_meta(clave, today.isoformat())
-                enviados += 1
-            except Exception:
-                logger.warning("Recordatorio candidato falló %s", uid, exc_info=True)
+            if not get_meta(clave):
+                try:
+                    await bot.send_message(chat_id=int(uid), text=texto)
+                    set_meta(clave, today.isoformat())
+                    enviados += 1
+                except Exception:
+                    logger.warning("Recordatorio candidato falló %s", uid, exc_info=True)
+            # 🎉 Aviso automático a Santiago cuando cumple día 2.
+            if (tipo == "dia2" and config.SANTIAGO_TELEGRAM_ID is not None
+                    and int(uid) != config.SANTIAGO_TELEGRAM_ID):
+                clave_s = (f"aviso_dia2_santiago_{uid}_"
+                           f"{ficha.get('telefono','')}_"
+                           f"{ficha.get('empresa','')}_{fecha.isoformat()}")
+                if not get_meta(clave_s):
+                    try:
+                        await bot.send_message(
+                            chat_id=config.SANTIAGO_TELEGRAM_ID,
+                            text=(
+                                f"🎉 ¡Día 2! {ficha.get('nombre','')} en "
+                                f"{ficha.get('empresa','')} cumple hoy su "
+                                "día 2 (cita de ayer).\n"
+                                f"👤 Reclutador: {ficha.get('reclutador') or '—'}\n"
+                                f"📱 Teléfono: {ficha.get('telefono') or '—'}\n"
+                                "✅ Confirma que sí se presentó para que "
+                                "cuente en garantía."
+                            ),
+                        )
+                        set_meta(clave_s, today.isoformat())
+                        enviados += 1
+                    except Exception:
+                        logger.warning("Aviso día 2 a Santiago falló.",
+                                       exc_info=True)
         return enviados
     except Exception:
         logger.warning("Recordatorios candidato fallaron.", exc_info=True)
@@ -2438,6 +2560,8 @@ def build_handlers():
         },
         fallbacks=[CommandHandler("cancelar", cmd_cancelar)],
         allow_reentry=True,
+        name="registro",
+        persistent=True,
     )
 
     ficha_conv = ConversationHandler(
@@ -2489,6 +2613,8 @@ def build_handlers():
         },
         fallbacks=[CommandHandler("cancelar", cmd_cancelar)],
         allow_reentry=True,
+        name="ficha",
+        persistent=True,
     )
 
     # Referencias para el cambio de flujo (botones y palabras clave):
@@ -2527,6 +2653,8 @@ def build_handlers():
         },
         fallbacks=[CommandHandler("cancelar", cmd_cancelar)],
         allow_reentry=True,
+        name="ofrezco",
+        persistent=True,
     )
     _FICHA_CONV = ficha_conv
     _REG_CONV = reg_conv
@@ -2540,6 +2668,8 @@ def build_handlers():
         CommandHandler("ayuda", cmd_ayuda),
         CommandHandler("registrar", cmd_registrar, filters=filters.ChatType.PRIVATE),
         CommandHandler("resumen", cmd_resumen),
+        CommandHandler("fichashoy", cmd_fichas_hoy),
+        CommandHandler("diagnostico", cmd_diagnostico),
         CommandHandler("capacitacion", cmd_capacitacion),
         CommandHandler("vacantes", cmd_vacantes),
         CommandHandler("avance", cmd_avance),
@@ -2550,7 +2680,7 @@ def build_handlers():
             filters.TEXT & filters.ChatType.PRIVATE & filters.Regex(_MENU_BUTTONS_RE),
             menu_button_handler,
         ),
-        CallbackQueryHandler(menu_callback, pattern=r"^menu:(cap|ayuda|vac|main|avance)$"),
+        CallbackQueryHandler(menu_callback, pattern=r"^menu:(cap|ayuda|vac|main|avance|fichashoy)$"),
         CallbackQueryHandler(
             vacantes_callback,
             pattern=r"^(company:[A-Z]+|agency:.+|vac:list)$",
