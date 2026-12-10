@@ -63,7 +63,10 @@ class FakeMessage:
         self.markups.append(kwargs.get("reply_markup"))
         return self
 
-    async def edit_message_text(self, text, **kwargs):
+    # Fiel a PTB 21: Message edita con edit_text, NO tiene
+    # edit_message_text (ese es de CallbackQuery). Si un handler lo
+    # confunde, el test debe tronar como en Telegram real.
+    async def edit_text(self, text, **kwargs):
         self.edits.append(text)
         self.markups.append(kwargs.get("reply_markup"))
         return self
@@ -1224,6 +1227,39 @@ async def main():
             "despachador: 'resumen' de un reclutador se rechaza",
             any("solo para Santiago" in t for _, t in _texts()),
         )
+        # Filtrado desde el teclado persistente: los botones inline de
+        # edad/sexo deben avanzar (regresión 2026-12-09: en Telegram
+        # real no hacían nada; el fake unitario enmascaraba el error).
+        _SENT.clear()
+        await _feed(_msg(29, "🤔 ¿Qué empresa le ofrezco?"))
+        check(
+            "despachador: botón ofrezco pide edad",
+            any("1 de 8 · 🎂 ¿Qué edad tiene?" in t for _, t in _texts()),
+        )
+        _SENT.clear()
+        await _feed(_cq(30, "ofrezco:edad:30"))
+        check(
+            "despachador: botón edad 19 a 30 avanza a sexo",
+            any(s["m"] == "edit" and "2 de 8" in (s.get("text") or "")
+                for s in _SENT),
+        )
+        _SENT.clear()
+        await _feed(_cq(31, "ofrezco:sexo:hombre"))
+        check(
+            "despachador: botón sexo avanza a escolaridad",
+            any(s["m"] == "edit" and "3 de 8" in (s.get("text") or "")
+                for s in _SENT),
+        )
+        _SENT.clear()
+        await _feed(_cq(32, f"ofrezco:back:{H.REC_SEXO}"))
+        check(
+            "despachador: botón Volver del filtrado regresa a sexo",
+            any(s["m"] == "edit" and "2 de 8" in (s.get("text") or "")
+                for s in _SENT),
+        )
+        _SENT.clear()
+        await _feed(_msg(33, "/cancelar", entities=[
+            {"type": "bot_command", "offset": 0, "length": 9}]))
     finally:
         H.ai.ask = _orig_ask
         await _app.shutdown()
