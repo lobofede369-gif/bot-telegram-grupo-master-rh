@@ -1862,7 +1862,9 @@ def _ofrezco_back_row(state: int) -> list:
 
 async def _ofrezco_prompt(msg, state: int, edit: bool = False) -> int:
     """Pregunta del filtrado con botones (y Volver desde la 2)."""
-    send = msg.edit_message_text if edit else msg.reply_text
+    # msg es un Message: en PTB 21 se edita con edit_text
+    # (edit_message_text es de CallbackQuery/Bot, no de Message).
+    send = msg.edit_text if edit else msg.reply_text
     if state == REC_EDAD:
         rows = [
             [InlineKeyboardButton(label, callback_data=f"ofrezco:edad:{valor}")
@@ -2109,7 +2111,7 @@ async def _mostrar_ofrezco_resultado(msg, context, idx=0, edit=False):
                                  idx, len(recs))
     kb = _ofrezco_result_keyboard(clave, idx, len(recs))
     if edit:
-        await msg.edit_message_text(texto, reply_markup=kb)
+        await msg.edit_text(texto, reply_markup=kb)
     else:
         await msg.reply_text(texto, reply_markup=kb)
     return ConversationHandler.END
