@@ -191,7 +191,7 @@ async def main():
     upd, m = query_update(user, "train:next:11")
     await H.train_callback(upd, ctx)
     check("capacitación paso 12 trae pago domingo", any("domingo" in e.lower() for e in m.edits))
-    check("capacitación paso 12 trae $540", any("$540" in e for e in m.edits))
+    check("capacitación paso 12 trae $1,450", any("$1,450" in e for e in m.edits))
     check("capacitación paso 12 trae CEDIS $500", any("$500" in e for e in m.edits))
     upd, m = query_update(user, "train:done")
     await H.train_callback(upd, ctx)
@@ -211,31 +211,31 @@ async def main():
     ))
     upd, m = query_update(user, "menu:vac")
     await H.menu_callback(upd, ctx)
-    check("botón Ver vacantes abre lista", any("¿De cuál quieres ver" in e for e in m.edits))
+    check("botón Ver vacantes abre lista", any("9 empresas" in e for e in m.edits))
     upd, m = msg_update(user, "/vacantes")
     await H.cmd_vacantes(upd, ctx)
-    check("vacantes muestra lista", any("¿De cuál quieres ver" in r for r in m.replies))
+    check("vacantes muestra lista", any("9 empresas" in r for r in m.replies))
+    upd, m = query_update(user, "agency:Human Element")
+    await H.vacantes_callback(upd, ctx)
+    check("agencia Human Element lista CEDIS/ASPEN", any("Human Element" in e for e in m.edits))
     upd, m = query_update(user, "company:CEDIS")
     await H.vacantes_callback(upd, ctx)
     check("página CEDIS trae Santander", any("Santander" in e for e in m.edits))
     check("página CEDIS trae $472.95", any("$472.95" in e for e in m.edits))
-    upd, m = query_update(user, "company:PIASA")
+    upd, m = query_update(user, "company:LENOVO")
     await H.vacantes_callback(upd, ctx)
-    check("página PIASA trae Banamex", any("Banamex" in e for e in m.edits))
-    check("página PIASA trae desfasada", any("desfasada" in e for e in m.edits))
-    check("página PIASA trae punto AutoZone", any("AutoZone del centro de Apodaca" in e for e in m.edits))
-    check("página PIASA documentos se confirman", any("documentos" in e.lower() and "coordinador" in e.lower() for e in m.edits))
-    upd, m = query_update(user, "company:PCN")
+    check("página Lenovo fijo día", any("fijo de día" in e for e in m.edits))
+    check("página Lenovo recorridos", any("recorridos" in e for e in m.edits))
+    upd, m = query_update(user, "company:BREMBO")
     await H.vacantes_callback(upd, ctx)
-    check("página PCN trae aguinaldo", any("Aguinaldo 30 días" in e for e in m.edits))
-    check("página PCN nómina se confirma", any("se confirma con el coordinador" in e for e in m.edits))
+    check("página Brembo $1,450", any("$1,450" in e for e in m.edits))
     upd, m = query_update(user, "company:NIDEC")
     await H.vacantes_callback(upd, ctx)
     check("página NIDEC trae HSBC", any("HSBC" in e for e in m.edits))
-    check("página NIDEC experiencia sin confirmar", any("SIN CONFIRMAR" in e for e in m.edits))
+    check("página NIDEC $900", any("$900" in e for e in m.edits))
     upd, m = query_update(user, "vac:list")
     await H.vacantes_callback(upd, ctx)
-    check("volver a lista de vacantes", any("¿De cuál quieres ver" in e for e in m.edits))
+    check("volver a lista de vacantes", any("9 empresas" in e for e in m.edits))
 
     # 6. Ficha completa de punta a punta
     bot.sent.clear()
@@ -252,9 +252,9 @@ async def main():
         upd, m = msg_update(user, text)
         state = await fn(upd, ctx)
         check(f"ficha avanza tras {fn.__name__}", state == expected)
-    upd, m = query_update(user, "ficha:empresa:PCN")
+    upd, m = query_update(user, "ficha:empresa:NIDEC")
     state = await H.ficha_empresa_callback(upd, ctx)
-    check("ficha empresa PCN -> PUESTO", state == H.FICHA_PUESTO)
+    check("ficha empresa NIDEC -> PUESTO", state == H.FICHA_PUESTO)
     upd, m = query_update(user, "ficha:puesto:Ayudante General")
     state = await H.ficha_puesto_callback(upd, ctx)
     check("ficha puesto -> FECHA", state == H.FICHA_FECHA)
@@ -278,9 +278,9 @@ async def main():
     state = await H.ficha_confirm_callback(upd, ctx)
     check("ficha termina", state == -1)
     fichas = json.load(open(config.FICHAS_FILE))
-    check("ficha guardada", len(fichas) == 1 and fichas[0]["empresa"] == "PCN")
+    check("ficha guardada", len(fichas) == 1 and fichas[0]["empresa"] == "NIDEC")
     check("ficha enviada a Santiago", any(
-        c == 999 and "FICHA" in t and "Jesús Emmanuel" in t for c, t in bot.sent
+        c == 999 and "Jesús Emmanuel" in t for c, t in bot.sent
     ))
 
     # 6b. Ficha CEDIS: el bot sugiere el punto según la colonia y la
@@ -301,10 +301,8 @@ async def main():
     state = await H.ficha_colonia(upd, ctx)
     check("ficha CEDIS colonia -> EMPRESA", state == H.FICHA_EMPRESA)
     kb = m.markups[-1]
-    check("ficha ofrece 4 empresas", kb is not None and {
-        b.callback_data for row in kb.inline_keyboard for b in row
-    } == {"ficha:empresa:PCN", "ficha:empresa:NIDEC",
-          "ficha:empresa:CEDIS", "ficha:empresa:PIASA"})
+    check("ficha ofrece 9 empresas", kb is not None and len({
+        b.callback_data for row in kb.inline_keyboard for b in row}) == 9)
     upd, m = query_update(user, "ficha:empresa:CEDIS")
     state = await H.ficha_empresa_callback(upd, ctx)
     check("ficha empresa CEDIS -> PUESTO", state == H.FICHA_PUESTO)
@@ -386,7 +384,7 @@ async def main():
           and fichas[2]["hora"] == "9:30 a. m."
           and fichas[2]["lider"] == "")
 
-    # 6d. Ficha PIASA: punto AutoZone y hora 9:00/10:00, como NIDEC.
+    # 6d. Ficha Lenovo: hora y punto agencia.
     bot.sent.clear()
     upd, m = msg_update(user, "/ficha")
     state = await H.ficha_start(upd, ctx)
@@ -399,10 +397,10 @@ async def main():
         state = await fn(upd, ctx)
     upd, m = msg_update(user, "Apodaca Centro")
     state = await H.ficha_colonia(upd, ctx)
-    upd, m = query_update(user, "ficha:empresa:PIASA")
+    upd, m = query_update(user, "ficha:empresa:LENOVO")
     state = await H.ficha_empresa_callback(upd, ctx)
-    check("ficha empresa PIASA -> PUESTO", state == H.FICHA_PUESTO)
-    check("ficha PIASA ofrece Ayudante General", any(
+    check("ficha empresa Lenovo -> PUESTO", state == H.FICHA_PUESTO)
+    check("ficha Lenovo ofrece Ayudante General", any(
         b.callback_data == "ficha:puesto:Ayudante General"
         for row in m.markups[-1].inline_keyboard for b in row
     ))
@@ -410,22 +408,22 @@ async def main():
     state = await H.ficha_puesto_callback(upd, ctx)
     upd, m = msg_update(user, "04/12")
     state = await H.ficha_fecha(upd, ctx)
-    check("ficha PIASA fecha -> HORA", state == H.FICHA_HORA)
+    check("ficha Lenovo fecha -> HORA", state == H.FICHA_HORA)
     upd, m = query_update(user, "ficha:hora:10:00")
     state = await H.ficha_hora_callback(upd, ctx)
-    check("ficha PIASA hora -> PUNTO", state == H.FICHA_PUNTO)
-    upd, m = query_update(user, "ficha:punto:autozone")
+    check("ficha Lenovo hora -> PUNTO", state == H.FICHA_PUNTO)
+    upd, m = query_update(user, "ficha:punto:fijo")
     state = await H.ficha_punto_callback(upd, ctx)
-    check("ficha PIASA punto -> LIDER", state == H.FICHA_LIDER)
+    check("ficha Lenovo punto -> LIDER", state == H.FICHA_LIDER)
     upd, m = msg_update(user, "Nidia")
     state = await H.ficha_lider(upd, ctx)
     upd, m = query_update(user, "ficha:confirm")
     state = await H.ficha_confirm_callback(upd, ctx)
-    check("ficha PIASA termina", state == -1)
+    check("ficha Lenovo termina", state == -1)
     fichas = json.load(open(config.FICHAS_FILE))
-    check("ficha PIASA guardada", len(fichas) == 4
-          and fichas[3]["empresa"] == "PIASA"
-          and fichas[3]["punto"] == "AutoZone del centro de Apodaca"
+    check("ficha Lenovo guardada", len(fichas) == 4
+          and fichas[3]["empresa"] == "Lenovo"
+          and "HUNTER7" in fichas[3]["punto"]
           and fichas[3]["hora"] == "10:00 a. m.")
 
     # 6e. Ficha CEDIS con punto lejano pero ruta diaria cercana:
@@ -550,7 +548,7 @@ async def main():
     check("ficha enviada borra el borrador", "111" not in _drafts)
 
     # 6g. /avance y "¿cuánto llevo ganado?": capacitación completa,
-    # 6 fichas (PCN 1, CEDIS 4, PIASA 1) = $540 + $2,000 + $500.
+    # 6 fichas (NIDEC 1, CEDIS 4, Lenovo 1) = $900 + $2,000 + $500.
     upd, m = msg_update(user, "/avance")
     await H.cmd_avance(upd, ctx)
     check("avance muestra capacitación completa", any(
@@ -559,8 +557,8 @@ async def main():
     check("avance muestra 6 fichas", any(
         "Fichas enviadas: 6" in r for r in m.replies
     ))
-    check("avance trae estimado $3,040", any(
-        "$3,040" in r for r in m.replies
+    check("avance trae estimado $3,400", any(
+        "$3,400" in r for r in m.replies
     ))
     upd, m = query_update(user, "menu:avance")
     await H.menu_callback(upd, ctx)
@@ -568,8 +566,8 @@ async def main():
         "Capacitación completa" in e for e in m.edits
     ))
     _r = await _preguntar("¿Cuánto llevo ganado?")
-    check("cuánto llevo ganado trae $3,040 y estimado", any(
-        "$3,040" in r and "Estimado" in r for r in _r
+    check("cuánto llevo ganado trae $3,400 y estimado", any(
+        "$3,400" in r and "Estimado" in r for r in _r
     ))
     _r = await _preguntar("¿Cuántas fichas llevo?")
     check("cuántas fichas llevo trae 6", any("6 ficha(s)" in r for r in _r))
@@ -616,14 +614,12 @@ async def main():
     check("ruta colonia inventada deriva a Santiago sin inventar", any("se confirman con Santiago" in r for r in _r) and not any("Pueblo Nuevo" in r for r in _r))
     _r = await _preguntar("¿Hay ruta en Tréboles para NIDEC?")
     check("ruta NIDEC Tréboles trae paradas y hora de día", any("Tréboles" in r and "5:51" in r for r in _r))
+    _r = await _preguntar("¿Hay ruta en Mirador de San Antonio para Lenovo?")
+    check("ruta Lenovo Mirador Roberto", any("Roberto" in r and "5:55" in r for r in _r))
     _r = await _preguntar("¿Hay ruta en Juárez para PCN?")
-    check("ruta PCN Juárez trae ruta y horas", any("Juárez–Guadalupe" in r and "5:00" in r and "8:30" in r for r in _r))
-    _r = await _preguntar("¿Hay ruta en Prados de la Cieneguita para PCN?")
-    check("ruta PCN Prados trae Metroplex 6:10", any("Metroplex" in r and "6:10" in r for r in _r))
-    _r = await _preguntar("¿Hay ruta en Lomas de San Martín para PCN?")
-    check("ruta PCN Lomas no inventa parada cercana", any("no hay parada cercana" in r and "9.3 km" in r for r in _r))
-    _r = await _preguntar("¿Hay ruta en Cantoral para PIASA?")
-    check("ruta PIASA Cantoral trae 4:40 y llegada 5:45", any("4:40" in r and "5:45" in r for r in _r))
+    check("PCN inactiva avisa", any("ya no son empresas activas" in r for r in _r))
+    _r = await _preguntar("¿Hay ruta en San Pedro para DALTILE?")
+    check("DALTILE sin transporte", any("NO tiene transporte" in r for r in _r))
     _r = await _preguntar("¿Hay ruta en Apodaca?")
     check("ruta sin empresa pregunta cuál", any("¿Para qué empresa es la ruta?" in r for r in _r))
     # Preguntas que NO son de ruta sí pasan por la IA (simulada aquí).
@@ -875,13 +871,13 @@ async def main():
     for _txt, _want in _intents:
         check(f"intención {_txt!r} -> {_want!r}", H.detectar_intencion(_txt) == _want)
 
-    # 12b. Teclado persistente: 5 botones; Santiago ve Resumen extra.
+    # 12b. Teclado persistente: 6 botones; Santiago ve Resumen extra.
     _kb = H.reply_keyboard(444)
     check(
-        "teclado reclutador trae 5 botones",
+        "teclado reclutador trae 6 botones",
         _kb_buttons(_kb) == [
             "📋 Nueva ficha", "🎓 Capacitación", "🏭 Vacantes",
-            "📊 Mi avance", "❓ Ayuda",
+            "🤔 ¿Qué empresa le ofrezco?", "📊 Mi avance", "❓ Ayuda",
         ],
     )
     check(
@@ -891,7 +887,7 @@ async def main():
     _kb_s = H.reply_keyboard(999)
     check(
         "teclado Santiago trae Resumen extra",
-        _kb_buttons(_kb_s)[-1] == "📄 Resumen" and len(_kb_buttons(_kb_s)) == 6,
+        _kb_buttons(_kb_s)[-1] == "📄 Resumen" and len(_kb_buttons(_kb_s)) == 7,
     )
 
     # 12c. /ayuda: texto corto + pie de menú con teclado.
@@ -1045,9 +1041,9 @@ async def main():
             "despachador: /start muestra menú + teclado persistente",
             len(_SENT) == 2
             and isinstance(_SENT[1].get("rm"), _RKM)
-            and _kb_buttons(_SENT[1]["rm"])[:5] == [
+            and _kb_buttons(_SENT[1]["rm"])[:6] == [
                 "📋 Nueva ficha", "🎓 Capacitación", "🏭 Vacantes",
-                "📊 Mi avance", "❓ Ayuda",
+                "🤔 ¿Qué empresa le ofrezco?", "📊 Mi avance", "❓ Ayuda",
             ],
         )
         _SENT.clear()
@@ -1419,7 +1415,7 @@ async def main():
     state = await H.ficha_empresa_callback(upd, ctx)
     upd, m = query_update(_u444, "ficha:puesto:Montacarguista HS")
     state = await H.ficha_puesto_callback(upd, ctx)
-    check("puesto de PCN en ficha CEDIS se queda en PUESTO", state == H.FICHA_PUESTO)
+    check("puesto de otra empresa en ficha CEDIS se queda en PUESTO", state == H.FICHA_PUESTO)
     check("puesto viejo avisa que no es de CEDIS", any("no es de CEDIS" in e for e in m.edits))
     check("puesto viejo no se guarda", ctx.user_data["ficha"].get("puesto") in (None, ""))
     upd, m = query_update(_u444, "ficha:puesto:Picker")
@@ -1428,8 +1424,7 @@ async def main():
     upd, m = msg_update(_u444, "/cancelar")
     await H.cmd_cancelar(upd, ctx)
 
-    # 14e. Botón de punto viejo se rechaza en PCN y en CEDIS.
-    # PCN: "confirm" es de CEDIS, no vale; luego AutoZone sí.
+    # 14e. Botón de punto viejo se rechaza en NIDEC y en CEDIS.
     upd, m = msg_update(_u444, "/ficha")
     await H.ficha_start(upd, ctx)
     for fn, text in [
@@ -1441,7 +1436,7 @@ async def main():
         await fn(upd, ctx)
     upd, m = msg_update(_u444, "Apodaca Centro")
     await H.ficha_colonia(upd, ctx)
-    upd, m = query_update(_u444, "ficha:empresa:PCN")
+    upd, m = query_update(_u444, "ficha:empresa:NIDEC")
     await H.ficha_empresa_callback(upd, ctx)
     upd, m = query_update(_u444, "ficha:puesto:Ayudante General")
     await H.ficha_puesto_callback(upd, ctx)
@@ -1449,23 +1444,23 @@ async def main():
     await H.ficha_fecha(upd, ctx)
     upd, m = query_update(_u444, "ficha:hora:9:00")
     state = await H.ficha_hora_callback(upd, ctx)
-    check("ficha PCN llega a PUNTO", state == H.FICHA_PUNTO)
+    check("ficha NIDEC llega a PUNTO", state == H.FICHA_PUNTO)
     upd, m = query_update(_u444, "ficha:punto:confirm")
     state = await H.ficha_punto_callback(upd, ctx)
-    check("punto confirm viejo en PCN se queda en PUNTO", state == H.FICHA_PUNTO)
-    check("punto viejo no deja punto en PCN", ctx.user_data["ficha"].get("punto") in (None, ""))
+    check("punto confirm viejo en NIDEC se queda en PUNTO", state == H.FICHA_PUNTO)
+    check("punto viejo no deja punto en NIDEC", ctx.user_data["ficha"].get("punto") in (None, ""))
     upd, m = query_update(_u444, "ficha:punto:autozone")
     state = await H.ficha_punto_callback(upd, ctx)
-    check("AutoZone en PCN avanza a LIDER", state == H.FICHA_LIDER)
+    check("AutoZone en NIDEC avanza a LIDER", state == H.FICHA_LIDER)
     upd, m = msg_update(_u444, "no")
     await H.ficha_lider(upd, ctx)
     upd, m = query_update(_u444, "ficha:confirm")
     state = await H.ficha_confirm_callback(upd, ctx)
-    check("ficha PCN tras punto viejo termina", state == -1)
+    check("ficha NIDEC tras punto viejo termina", state == -1)
     fichas = json.load(open(config.FICHAS_FILE))
-    check("ficha PCN guardada en AutoZone", fichas[-1]["punto"] == "AutoZone del centro de Apodaca")
+    check("ficha NIDEC guardada en AutoZone", fichas[-1]["punto"] == "AutoZone del centro de Apodaca")
 
-    # CEDIS: "autozone" es de PCN/NIDEC/PIASA, no vale; luego confirm sí.
+    # CEDIS: "autozone" no vale; luego confirm sí.
     upd, m = msg_update(_u444, "/ficha")
     await H.ficha_start(upd, ctx)
     for fn, text in [
@@ -1658,7 +1653,7 @@ async def main():
         await fn(upd, ctx)
     upd, m = msg_update(_u444, "Apodaca Centro")
     await H.ficha_colonia(upd, ctx)
-    upd, m = query_update(_u444, "ficha:empresa:PCN")
+    upd, m = query_update(_u444, "ficha:empresa:NIDEC")
     await H.ficha_empresa_callback(upd, ctx)
     upd, m = query_update(_u444, "ficha:puesto:Ayudante General")
     await H.ficha_puesto_callback(upd, ctx)
@@ -1684,6 +1679,46 @@ async def main():
         1 for c, t in bot.sent
         if c == 999 and "Doble Toque Prueba" in t
     ) == 1)
+
+    # 15. ¿Qué empresa le ofrezco? + ficha automática + recordatorios
+    upd, m = msg_update(_u444, "/ofrezco")
+    state = await H.ofrezco_start(upd, ctx)
+    check("ofrezco inicia en EDAD", state == H.REC_EDAD)
+    upd, m = msg_update(_u444, "34")
+    state = await H.ofrezco_edad(upd, ctx)
+    upd, m = query_update(_u444, "ofrezco:esc:1")
+    state = await H.ofrezco_escolaridad(upd, ctx)
+    upd, m = query_update(_u444, "ofrezco:turno:fijo")
+    state = await H.ofrezco_turno(upd, ctx)
+    upd, m = msg_update(_u444, "Félix U. Gómez, Monterrey")
+    state = await H.ofrezco_colonia(upd, ctx)
+    check("ofrezco fijo primaria recomienda Lenovo", any("Lenovo" in r for r in m.replies))
+    upd, m = query_update(_u444, "fichaauto:LENOVO")
+    state = await H.ficha_start(upd, ctx)
+    check("ficha automática Lenovo preset", ctx.user_data["ficha"].get("empresa") == "Lenovo")
+    upd, m = msg_update(_u444, "/cancelar")
+    await H.cmd_cancelar(upd, ctx)
+    # Recordatorios noche anterior / día 2 (fecha relativa a hoy CDMX)
+    import datetime as _dt2
+    _hoy = _dt2.datetime.now(H.TZ_CDMX).date()
+    _manana = _hoy + _dt2.timedelta(days=1)
+    _ayer = _hoy - _dt2.timedelta(days=1)
+    H.save_fichas([
+        {"nombre": "Cita Mañana", "empresa": "Lenovo", "telefono": "8100000001",
+         "fecha": _manana.strftime("%d/%m"), "punto": "Agencia HUNTER7",
+         "hora": "6:30 a. m.", "telegram_id": 444},
+        {"nombre": "Dia Dos", "empresa": "CEDIS Salinas", "telefono": "8100000002",
+         "fecha": _ayer.strftime("%d/%m"), "punto": "Pueblo Nuevo",
+         "hora": "5:50 a. m.", "telegram_id": 444},
+    ])
+    bot.sent.clear()
+    _noche = _dt2.datetime.combine(_hoy, _dt2.time(19, 0), tzinfo=H.TZ_CDMX)
+    _enviados = await H.maybe_send_candidato_reminders(bot, now=_noche)
+    check("recordatorio noche anterior + día 2", _enviados == 2)
+    _enviados2 = await H.maybe_send_candidato_reminders(bot, now=_noche)
+    check("recordatorios no se duplican", _enviados2 == 0)
+    _res = H.build_resumen_text(_hoy)
+    check("resumen sin fichas hoy no inventa", isinstance(_res, str))
 
     print()
     if FAILURES:

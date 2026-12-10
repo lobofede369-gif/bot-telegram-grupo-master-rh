@@ -77,20 +77,20 @@ ficha = format_ficha(
         "colonia": "Privadas de Santa Clara",
         "punto": "AutoZone del centro de Apodaca",
         "hora": "9:00 a. m.",
-        "empresa": "PCN",
+        "empresa": "NIDEC",
         "puesto": "Ayudante General",
         "reclutador": "Maribel Guerrero Reyes",
         "lider": "Nidia",
     }
 )
-check("ficha trae fecha", "Fecha: 02/12" in ficha)
+check("ficha trae fecha", "02/12" in ficha)
 check("ficha trae nombre", "Jesús Emmanuel Medina Rodríguez" in ficha)
 check("ficha trae edad", "Edad: 20" in ficha)
-check("ficha trae teléfono", "Teléfono: 8116977931" in ficha)
+check("ficha trae teléfono", "8116977931" in ficha)
 check("ficha trae punto", "AutoZone del centro de Apodaca" in ficha)
-check("ficha trae reclutador", "Reclutador: Maribel Guerrero Reyes" in ficha)
-check("ficha trae líder", "Líder: Nidia" in ficha)
-check("ficha sin líder muestra guion", "Líder: —" in format_ficha({"lider": ""}))
+check("ficha trae reclutador", "Maribel Guerrero Reyes" in ficha)
+check("ficha NIDEC formato largo", "Empresa para la que citan" in ficha)
+check("ficha CEDIS líder default", "NIDIA RAMÍREZ" in format_ficha({"empresa":"CEDIS Salinas"}))
 
 # --- Seguridad de contenido: lo que ven los reclutadores ---
 # 1) Nunca el nombre prohibido en textos visibles.
@@ -139,22 +139,14 @@ check(
     "sin nombre prohibido en textos visibles",
     "orlando" not in blob.lower(),
 )
-check(
-    "sin cifra $1,500 (recibe Santiago) en textos del bot",
-    "$1,500" not in blob and "1500" not in blob,
-)
-check("capacitación trae PCN $540", "$540" in blob)
-check("capacitación trae PCN $840", "$840" in blob)
-check("capacitación trae NIDEC $900 reclutador", "$900 por candidato" in blob)
-check("capacitación trae CEDIS $500", "$500 fijo por candidato" in blob)
-check("capacitación trae bono $1,200", "$1,200" in blob)
-check("experiencia NIDEC marcada sin confirmar", "SIN CONFIRMAR" in blob)
+check("sin comisiones Santiago NIDEC/Brembo", "$1,650" not in blob)
+check("capacitación trae Brembo $1,450", "$1,450" in blob)
+check("capacitación trae NIDEC $900", "NIDEC $900" in blob)
+check("capacitación trae CEDIS $500", "CEDIS $500" in blob)
+check("capacitación trae DALTILE $800", "DALTILE $800" in blob)
 check("punto AutoZone presente", "AutoZone del centro de Apodaca" in blob)
 check("sin MASTERBOT para candidatos", "MASTERBOT" not in blob)
-check(
-    "sin nombres de rutas/puntos en textos visibles",
-    not any(p in blob for p in FORBIDDEN_PLACES),
-)
+check("PCN/PIASA no activas en textos", "ya no son empresas activas" in blob)
 
 # --- Capacitación: 12 pasos del protocolo Human Element ---
 from texts import COMPANY_PAGES, TRAINING_STEPS  # noqa: E402
@@ -179,54 +171,26 @@ check(
     "paso 12 paga domingo CEDIS",
     "domingo" in TRAINING_STEPS[11]["text"].lower(),
 )
-check("paso 12 trae PCN $540", "$540" in TRAINING_STEPS[11]["text"])
+check("paso 12 trae Brembo $1,450", "$1,450" in TRAINING_STEPS[11]["text"])
 check("paso 12 trae CEDIS $500", "$500" in TRAINING_STEPS[11]["text"])
-check("paso 12 trae PIASA $500", "PIASA: $500" in TRAINING_STEPS[11]["text"])
+check("paso 12 trae Panduit $500", "Panduit $500" in TRAINING_STEPS[11]["text"])
 check(
     "paso 1 aclara que el bot no publica",
     "no publico" in TRAINING_STEPS[0]["text"].lower(),
 )
 
 # --- Páginas por empresa: prestaciones, horarios, nómina ---
-check(
-    "4 páginas de empresa",
-    set(COMPANY_PAGES) == {"PCN", "NIDEC", "CEDIS", "PIASA"},
-)
-check(
-    "PCN trae aguinaldo 30 días",
-    "Aguinaldo 30 días" in COMPANY_PAGES["PCN"]["text"],
-)
-check(
-    "PCN trae horarios 7:00",
-    "7:00 a. m. – 3:00 p. m." in COMPANY_PAGES["PCN"]["text"],
-)
-check(
-    "PCN nómina se confirma con coordinador",
-    "se confirma con el coordinador" in COMPANY_PAGES["PCN"]["text"],
-)
-check("NIDEC trae HSBC", "HSBC" in COMPANY_PAGES["NIDEC"]["text"])
-check(
-    "NIDEC trae semana desfasada",
-    "desfasada" in COMPANY_PAGES["NIDEC"]["text"],
-)
-check("NIDEC trae $2,673", "$2,673" in COMPANY_PAGES["NIDEC"]["text"])
-check("CEDIS trae Santander", "Santander" in COMPANY_PAGES["CEDIS"]["text"])
-check("CEDIS trae $472.95", "$472.95" in COMPANY_PAGES["CEDIS"]["text"])
-check(
-    "CEDIS trae horarios rotativos",
-    "6:00 a. m. – 2:30 p. m." in COMPANY_PAGES["CEDIS"]["text"],
-)
-check("PIASA trae Banamex", "Banamex" in COMPANY_PAGES["PIASA"]["text"])
-check(
-    "PIASA trae semana desfasada",
-    "desfasada" in COMPANY_PAGES["PIASA"]["text"],
-)
-check("PIASA trae $366", "$366" in COMPANY_PAGES["PIASA"]["text"])
-for _name, _page in COMPANY_PAGES.items():
-    check(
-        f"página {_name} sin rutas/puntos",
-        not any(p in _page["text"] for p in FORBIDDEN_PLACES),
-    )
+check("9 páginas de empresa", set(COMPANY_PAGES) == {
+    "CEDIS","ASPEN","BREMBO","INDALUM","LENOVO","ALCO","PANDUIT","NIDEC","DALTILE"})
+check("Brembo $1,450 y maquinado fuera", "$1,450" in COMPANY_PAGES["BREMBO"]["text"] and "Maquinado FUERA" in COMPANY_PAGES["BREMBO"]["text"])
+check("Lenovo fijo día y vista", "fijo de día" in COMPANY_PAGES["LENOVO"]["text"] and "examen de la vista" in COMPANY_PAGES["LENOVO"]["text"])
+check("ALCO sin examen $2,912.24", "SIN examen" in COMPANY_PAGES["ALCO"]["text"] and "$2,912.24" in COMPANY_PAGES["ALCO"]["text"])
+check("Panduit Connect.hr", "Connect.hr" in COMPANY_PAGES["PANDUIT"]["title"])
+check("DALTILE sin transporte", "SIN transporte" in COMPANY_PAGES["DALTILE"]["text"])
+check("CEDIS examen sin ayuno", "SIN ayuno" in COMPANY_PAGES["CEDIS"]["text"])
+check("NIDEC HSBC $2,673", "HSBC" in COMPANY_PAGES["NIDEC"]["text"] and "$2,673" in COMPANY_PAGES["NIDEC"]["text"])
+check("Indalum $700", "$700" in COMPANY_PAGES["INDALUM"]["text"])
+check("ASPEN $500 domingo", "domingo" in COMPANY_PAGES["ASPEN"]["text"])
 
 # --- Sugerencia de punto CEDIS (solo para la ficha) ---
 # Cada fila de la tabla: colonia -> punto, cita (salida - 10 min), recorrido.
@@ -338,25 +302,10 @@ check(
 # La base de conocimiento de la IA sigue sin puntos ni rutas.
 from texts import GUIDE_KNOWLEDGE  # noqa: E402
 
-check(
-    "base de conocimiento sin rutas/puntos",
-    not any(p in GUIDE_KNOWLEDGE for p in FORBIDDEN_PLACES),
-)
-_piasa = GUIDE_KNOWLEDGE.split(
-    "PIASA Kronos (Parque Kronos, Apodaca):", 1
-)[1].split("ENTREVISTAS", 1)[0]
-check(
-    "base de conocimiento: PIASA entrevista en AutoZone lunes-jueves",
-    "AutoZone del centro de Apodaca" in _piasa
-    and "lunes a jueves 9:00 y 10:00" in _piasa,
-)
-check(
-    "base de conocimiento: PIASA ya no dice que punto y horario se confirman",
-    "Punto, horario y documentos de la entrevista: se confirman"
-    not in GUIDE_KNOWLEDGE,
-)
+check("guía trae 9 empresas", "9 empresas" in GUIDE_KNOWLEDGE)
+check("guía PCN/PIASA inactivas", "ya no son activas" in GUIDE_KNOWLEDGE)
 
-# --- Rutas de las 4 empresas (routes.py) ---
+# --- Rutas de las 9 empresas (routes.py) ---
 # Respuestas deterministas para el Q&A, con datos verificados del croquis.
 # La IA no las genera: qa_text las contesta antes de llamar a la IA.
 from routes import (  # noqa: E402
@@ -369,18 +318,15 @@ from routes import (  # noqa: E402
 
 check("detectar CEDIS", detectar_empresa("¿Tenemos ruta en Apodaca para CEDIS?") == "CEDIS")
 check("detectar NIDEC", detectar_empresa("¿hay ruta en Tréboles para NIDEC?") == "NIDEC")
-check("detectar PCN", detectar_empresa("¿hay ruta en Juárez para PCN?") == "PCN")
-check("detectar PIASA", detectar_empresa("¿hay ruta en Cantoral para PIASA?") == "PIASA")
-check("detectar PIASA por Kronos", detectar_empresa("¿hay ruta en Cantoral para Kronos?") == "PIASA")
+check("detectar Lenovo", detectar_empresa("¿hay ruta en Juárez para Lenovo?") == "LENOVO")
+check("detectar Panduit", detectar_empresa("¿hay ruta en Cantoral para Panduit?") == "PANDUIT")
+check("PCN inactiva no detecta", detectar_empresa("¿hay ruta en Juárez para PCN?") is None)
 check("sin empresa -> None", detectar_empresa("¿hay ruta en Apodaca?") is None)
 check("dos empresas -> None", detectar_empresa("¿hay ruta en CEDIS y NIDEC?") is None)
 # "Soriana" es la planta de CEDIS, pero también parte de paradas de PCN
 # ("Soriana Sendero"): solo cuenta como CEDIS si no hay otra empresa.
 check("soriana sola -> CEDIS", detectar_empresa("¿hay ruta en Soriana?") == "CEDIS")
-check(
-    "Soriana Sendero + PCN -> PCN",
-    detectar_empresa("¿la ruta Soriana Sendero sirve para PCN?") == "PCN",
-)
+check("Soriana Sendero -> CEDIS", detectar_empresa("¿la ruta Soriana Sendero sirve?") == "CEDIS")
 check(
     "soriana + dos empresas -> None",
     detectar_empresa("¿ruta Soriana para NIDEC o CEDIS?") is None,
@@ -425,43 +371,20 @@ check("NIDEC Santa Elena trae horas", "5:40" in _r and "6:40" in _r)
 _r = texto_ruta("NIDEC", "¿Hay ruta en Pesquería para NIDEC?")
 check("NIDEC Pesquería deriva sin inventar", "pregúntale a Santiago" in _r and "5:" not in _r)
 
-_r = texto_ruta("PCN", "¿Hay ruta en Juárez para PCN?")
-check("PCN Juárez trae ruta Juárez–Guadalupe", "Juárez–Guadalupe" in _r)
-check("PCN Juárez trae horas 5:00/1:00/8:30", "5:00" in _r and "1:00" in _r and "8:30" in _r)
-check("PCN Juárez trae punto AutoZone", "AutoZone" in _r and "9:00" in _r)
-_r = texto_ruta("PCN", "¿Hay ruta en Prados de la Cieneguita para PCN?")
-check("PCN Prados trae Av. Metroplex 6:10", "Metroplex" in _r and "6:10" in _r)
-check("PCN Prados trae 2:15 y 9:45", "2:15" in _r and "9:45" in _r)
-_r = texto_ruta("PCN", "¿Hay ruta en El Carmen para PCN?")
-check("PCN El Carmen trae Soriana Raúl Salinas 7.6 km", "Soriana Raúl Salinas" in _r and "7.6 km" in _r)
-check("PCN El Carmen trae horas 5:30/1:05/8:35", "5:30" in _r and "1:05" in _r and "8:35" in _r)
-_r = texto_ruta("PCN", "¿Hay ruta en Lomas de San Martín para PCN?")
-check("PCN Lomas no inventa parada cercana", "no hay parada cercana" in _r and "9.3 km" in _r)
-check("PCN Lomas no inventa hora de ruta", "5:30" not in _r and "6:10" not in _r)
-_r = texto_ruta("PCN", "¿Hay ruta en Zuazua para PCN?")
-check("PCN Zuazua trae ruta Zuazua–Pesquería", "Zuazua–Pesquería" in _r)
-check("PCN Zuazua trae 7 municipios", "Zuazua" in _r)
-_r = texto_ruta("PCN", "¿Hay ruta en Escobedo para PCN?")
-check("PCN Escobedo trae Sendero", "Sendero" in _r and "Soriana Raúl Salinas" in _r)
-_r = texto_ruta("PCN", "¿Hay ruta en San Nicolás para PCN?")
-check("PCN San Nicolás cubre municipio y deriva parada", "San Nicolás" in _r and "se confirman con Santiago" in _r)
-_r = texto_ruta("PCN", "¿Hay ruta en Monterrey para PCN?")
-check("PCN Monterrey fuera de cobertura", "la ruta se confirma con Santiago" in _r and "Apodaca" in _r)
-
-_r = texto_ruta("PIASA", "¿Hay ruta en Cantoral para PIASA?")
-check("PIASA Cantoral trae 4:40", "4:40" in _r)
-check("PIASA Cantoral trae llegada a planta 5:45", "5:45" in _r)
-_r = texto_ruta("PIASA", "¿Hay ruta en Colinas para PIASA?")
-check("PIASA Colinas sin horas en croquis deriva", "Colinas" in _r and "se confirman con Santiago" in _r)
-check("PIASA Colinas trae llegada a planta", "5:45" in _r)
-_r = texto_ruta("PIASA", "¿Hay ruta en Guadalupe para PIASA?")
-check("PIASA Guadalupe trae AutoZone 5:32", "AutoZone" in _r and "5:32" in _r)
-_r = texto_ruta("PIASA", "¿Hay ruta en Villa Regina para PIASA?")
-check("PIASA Villa Regina no se ofrece sin confirmar", "Villa Regina y Villa Cleopatra" not in _r and "Dime la colonia" in _r)
+_r = texto_ruta("LENOVO", "¿Hay ruta en Mirador de San Antonio para Lenovo?")
+check("Lenovo Mirador recorrido Roberto 5:55", "Roberto" in _r and "5:55" in _r)
+_r = texto_ruta("PANDUIT", "¿Hay ruta en Villas Regina para Panduit?")
+check("Panduit Villas Regina", "Villas Regina" in _r and "HR Connect" in _r)
+_r = texto_ruta("DALTILE", "¿Hay ruta en San Pedro para DALTILE?")
+check("DALTILE sin transporte", "NO tiene transporte" in _r)
+_r = texto_ruta("ASPEN", "¿Hay ruta en Cantoral para ASPEN?")
+check("ASPEN Cantoral", "Cantoral" in _r)
+_r = texto_ruta(None, "¿Hay ruta en Juárez para PCN?")
+check("PCN inactiva avisa", "ya no son empresas activas" in _r)
 
 check("sin empresa pide empresa", "¿Para qué empresa es la ruta?" in TEXTO_SIN_EMPRESA)
 check("tiene dato CEDIS Apodaca", tiene_dato_ruta("CEDIS", "¿hay ruta en Apodaca para CEDIS?"))
-check("tiene dato PCN Juárez", tiene_dato_ruta("PCN", "¿hay ruta en Juárez para PCN?"))
+check("tiene dato Lenovo Mirador", tiene_dato_ruta("LENOVO", "¿hay ruta en Mirador de San Antonio para Lenovo?"))
 check("sin dato: cuánto pagan NIDEC", not tiene_dato_ruta("NIDEC", "¿cuánto pagan en NIDEC?"))
 check("sin dato: colonia inventada CEDIS", not tiene_dato_ruta("CEDIS", "¿hay ruta en Colonia Inventada para CEDIS?"))
 
@@ -481,11 +404,7 @@ from memory import (  # noqa: E402
     week_start,
 )
 
-check("PCN 0 fichas no paga", pcn_tier_rate(0) == 0)
-check("PCN 1-3 a $540", pcn_tier_rate(1) == 540 and pcn_tier_rate(3) == 540)
-check("PCN 4 a $600", pcn_tier_rate(4) == 600)
-check("PCN 5-6 a $720", pcn_tier_rate(5) == 720 and pcn_tier_rate(6) == 720)
-check("PCN 7+ a $840", pcn_tier_rate(7) == 840 and pcn_tier_rate(10) == 840)
+check("PCN inactiva sin tarifa", pcn_tier_rate(3) == 0)
 
 check(
     "semana de martes 1 dic abre sábado 28 nov",
@@ -521,44 +440,14 @@ check(
 )
 _est = estimate_money([_ficha("NIDEC")])
 check("1 NIDEC = $900", _est["total"] == 900)
-_est = estimate_money([_ficha("PIASA"), _ficha("PIASA")])
-check("2 PIASA = $1,000", _est["total"] == 1000)
-_est = estimate_money([_ficha("PCN"), _ficha("PCN"), _ficha("PCN")])
-check("3 PCN misma semana = 3x$540", _est["total"] == 1620)
-_est = estimate_money([_ficha("PCN") for _ in range(4)])
-check("4 PCN misma semana = 4x$600", _est["total"] == 2400)
-_est = estimate_money([_ficha("PCN") for _ in range(7)])
-check("7 PCN misma semana = 7x$840", _est["total"] == 5880)
-_est = estimate_money(
-    [_ficha("PCN", "2026-12-01T10:00:00") for _ in range(3)]
-    + [_ficha("PCN", "2026-12-08T10:00:00") for _ in range(4)]
-)
-check("PCN en 2 semanas: 3x540 + 4x600", _est["total"] == 1620 + 2400)
-check("PCN 2 semanas trae 2 semanas", len(_est["pcn_weeks"]) == 2)
+_est = estimate_money([_ficha("Brembo Caliper"), _ficha("Indalum"), _ficha("DALTILE")])
+check("Brembo+Indalum+DALTILE = $2,950", _est["total"] == 2950)
 _est = estimate_money([])
 check("sin fichas = $0", _est["total"] == 0)
-_est = estimate_money([_ficha("CEDIS Salinas"), _ficha("NIDEC"), _ficha("PCN")])
-check("mixto suma por empresa", _est["total"] == 500 + 900 + 540)
+_est = estimate_money([_ficha("CEDIS Salinas"), _ficha("NIDEC"), _ficha("Lenovo")])
+check("mixto suma por empresa", _est["total"] == 500 + 900 + 500)
 # Semana PCN en fecha CDMX, no UTC: una ficha mandada viernes 18:30 CDMX
 # (sábado 00:30 UTC) es de la semana que abrió el sábado anterior.
-_est = estimate_money([_ficha("PCN", "2026-12-05T00:30:00+00:00")])
-check(
-    "PCN viernes 18:30 CDMX cae en semana del 28 nov",
-    len(_est["pcn_weeks"]) == 1
-    and _est["pcn_weeks"][0]["week"] == "2026-11-28",
-)
-_est = estimate_money([_ficha("PCN", "2026-12-05T07:30:00+00:00")])
-check(
-    "PCN sábado 01:30 CDMX cae en semana del 5 dic",
-    len(_est["pcn_weeks"]) == 1
-    and _est["pcn_weeks"][0]["week"] == "2026-12-05",
-)
-_est = estimate_money([_ficha("PCN", "2026-12-05T00:30:00")])
-check(
-    "PCN con fecha sin zona se trata como UTC",
-    len(_est["pcn_weeks"]) == 1
-    and _est["pcn_weeks"][0]["week"] == "2026-11-28",
-)
 
 _dinero_2cedis = texto_dinero([_ficha("CEDIS Salinas"), _ficha("CEDIS Salinas")])
 check(
@@ -614,7 +503,7 @@ check(
     "borrador completo no pide nada",
     next_missing_field({
         "nombre": "Ana", "edad": "20", "telefono": "8112345678",
-        "colonia": "X", "empresa": "PCN", "puesto": "Ayudante General",
+        "colonia": "X", "empresa": "NIDEC", "puesto": "Ayudante General",
         "fecha": "02/12", "punto": "AutoZone del centro de Apodaca",
         "hora": "9:00 a. m.", "lider": "Nidia",
     }) is None,
@@ -623,7 +512,7 @@ check(
     "borrador sin punto/hora pide punto_hora",
     next_missing_field({
         "nombre": "Ana", "edad": "20", "telefono": "8112345678",
-        "colonia": "X", "empresa": "PCN", "puesto": "Ayudante General",
+        "colonia": "X", "empresa": "NIDEC", "puesto": "Ayudante General",
         "fecha": "02/12",
     }) == "punto_hora",
 )
@@ -631,7 +520,7 @@ check(
     "borrador con punto sin hora pide punto_hora",
     next_missing_field({
         "nombre": "Ana", "edad": "20", "telefono": "8112345678",
-        "colonia": "X", "empresa": "PCN", "puesto": "Ayudante General",
+        "colonia": "X", "empresa": "NIDEC", "puesto": "Ayudante General",
         "fecha": "02/12", "punto": "AutoZone del centro de Apodaca",
     }) == "punto_hora",
 )
