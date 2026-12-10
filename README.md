@@ -16,14 +16,19 @@ de 2026.
    (NIDEC, DALTILE), Human Element (CEDIS, ASPEN), JS Service (Brembo,
    Indalum), HUNTER7 (Lenovo, ALCO) y Connect.hr (Panduit), con sueldo,
    turno, requisitos, prestaciones, cita y pago al reclutador. Botón
-   «¿Qué empresa le ofrezco?» con filtrado exacto de 8 preguntas con
-   botones (edad, sexo, escolaridad, experiencia, turno, zona/colonia,
-   si necesita ruta y restricciones de examen/semana desfasada; o
-   escribir edad/colonia exacta). Muestra la tarjeta completa de la
+   «¿Qué empresa le ofrezco?» con filtrado exacto y DINÁMICO: solo pregunta lo necesario según
+   las respuestas (salta sexo/experiencia/ruta/restricciones cuando ya
+   no cambian el resultado, avisa al momento si ya ninguna queda y
+   con colonia + 1 opción muestra el resultado sin seguir preguntando;
+   botones según el paso y «Ver resultado ya» con pocas opciones). Muestra la tarjeta completa de la
    empresa que sí le queda (sueldo, días/turno, prestaciones,
    requisitos, examen, cita, pago al reclutador, papelería y
-   ruta/punto verificado para su zona), botón «📅 Agendar ficha» con
-   precarga de edad/colonia/puesto, y «Ver otra opción». Sin dato
+   ruta/punto verificado para su zona), «📲 Texto sugerido para tu
+   candidato» listo para WhatsApp en bloque copiable (sin pago al
+   reclutador; DALTILE sin nombre) con botón «📋 Copiar texto para
+   WhatsApp» que lo reenvía solo, botón «📅 Agendar ficha» con
+   precarga de edad/colonia/puesto, y «Ver otra opción». La tarjeta
+   de empresa en Vacantes trae el mismo texto y botón. Sin dato
    exacto de parada/hora deriva a coordinación, nunca inventa. PCN/PIASA ya no son activas.
 3. **Responde dudas** del equipo (vacantes, sueldos, comisiones) con
    Claude Sonnet 5.5 vía FableAI, usando solo la guía oficial y las
@@ -78,8 +83,10 @@ de 2026.
 9. **Para reclutadores nuevos** 🌱: ❓ Ayuda trae la guía paso a paso
    desde cero (qué preguntar, qué decirle al candidato, qué NO
    prometer y checklist de papelería/cita). Las tarjetas de empresa y
-   el resultado del filtrado repiten qué decir, qué no prometer y el
-   checklist, para que cualquiera pueda reclutar sin saber de empresas.
+   el resultado del filtrado repite qué no prometer y el checklist
+   (reclutador nuevo, <3 fichas, con pistas cortas; con experiencia,
+   versión corta), para que cualquiera pueda reclutar sin saber de
+   empresas.
 10. **Santiago ve las fichas de hoy por empresa** con el botón
     🏭 Fichas de hoy o /fichashoy, y el estado de Supabase con
     /diagnostico (tipo de clave y lectura/escritura, sin secretos).
