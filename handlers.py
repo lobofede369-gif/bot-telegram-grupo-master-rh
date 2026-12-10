@@ -38,7 +38,8 @@ from memory import (
     texto_dinero,
     texto_resumen,
 )
-from companies import AGENCIAS, CLAVE_POR_NOMBRE, EMPRESAS, texto_recomendacion
+from companies import (AGENCIAS, CLAVE_POR_NOMBRE, EMPRESAS, EMOJI_AGENCIA,
+                       EMOJI_EMPRESA, texto_recomendacion)
 from points import normalizar, suggest_cedis_point, suggest_point, texto_sugerencia
 from store import (
     clear_draft,
@@ -180,7 +181,7 @@ BTN_CAP = "🎓 Capacitación"
 BTN_VAC = "🏭 Vacantes"
 BTN_AVANCE = "📊 Mi avance"
 BTN_AYUDA = "❓ Ayuda"
-BTN_RESUMEN = "📄 Resumen"
+BTN_RESUMEN = "📊 Resumen del día"
 BTN_OFREZCO = "🤔 ¿Qué empresa le ofrezco?"
 
 # Texto exacto del botón -> flujo que arranca.
@@ -212,10 +213,10 @@ def reply_keyboard(user_id: int) -> ReplyKeyboardMarkup:
     )
 
 
-MENU_FOOTER_TEXT = "¿Qué más necesitas?"
+MENU_FOOTER_TEXT = "😊 ¿Qué más necesitas?"
 
 AYUDA_TEXT = (
-    "Esto es lo que puedo hacer por ti:\n"
+    "¡Claro! 😊 Esto es lo que puedo hacer por ti:\n"
     "• 📋 Nueva ficha — armo la ficha de tu candidato y se la mando a Santiago\n"
     "• 🎓 Capacitación — la inducción en 12 pasos, a tu ritmo\n"
     "• 🏭 Vacantes — las 9 empresas por agencia\n• 🤔 ¿Qué empresa le ofrezco? — según edad, escolaridad, turno y colonia\n"
@@ -225,7 +226,7 @@ AYUDA_TEXT = (
     "• «¿Hay ruta en Apodaca para CEDIS?»\n"
     "• «¿Hay ruta en Mirador de San Antonio para Lenovo?»\n• «¿Cuánto pagan en Brembo?»\n"
     "• «¿Qué documentos piden para CEDIS?»\n\n"
-    "Toca un botón de abajo o escríbeme normal, como si platicáramos."
+    "👇 Toca un botón de abajo o escríbeme normal, como si platicáramos 💬"
 )
 
 
@@ -420,14 +421,14 @@ async def keyword_router(update, context) -> None:
 
 def companies_keyboard() -> InlineKeyboardMarkup:
     """Vacantes -> agencia."""
-    rows = [[InlineKeyboardButton(a, callback_data=f"agency:{a}")] for a in AGENCIAS]
+    rows = [[InlineKeyboardButton(f"{EMOJI_AGENCIA.get(a, '🏢')} {a}", callback_data=f"agency:{a}")] for a in AGENCIAS]
     rows.append([InlineKeyboardButton("🤔 ¿Qué empresa le ofrezco?", callback_data="menu:ofrezco")])
     rows.append([InlineKeyboardButton("⬅️ Menú principal", callback_data="menu:main")])
     return InlineKeyboardMarkup(rows)
 
 
 def agency_keyboard(agencia: str) -> InlineKeyboardMarkup:
-    rows = [[InlineKeyboardButton(EMPRESAS[c]["nombre"], callback_data=f"company:{c}")]
+    rows = [[InlineKeyboardButton(f"{EMOJI_EMPRESA.get(c, '🏭')} {EMPRESAS[c]['nombre']}", callback_data=f"company:{c}")]
             for c in AGENCIAS.get(agencia, [])]
     rows.append([InlineKeyboardButton("⬅️ Agencias", callback_data="vac:list")])
     return InlineKeyboardMarkup(rows)
@@ -443,15 +444,17 @@ def company_back_keyboard(clave: str | None = None) -> InlineKeyboardMarkup:
 
 
 VACANTES_INTRO = (
-    "Vacantes — 9 empresas listas. Elige la agencia:\n"
-    "Grupo Master RH · Human Element · JS Service · HUNTER7 · Connect.hr"
+    "🏭 ¡Vacantes listas para trabajar! Son 9 empresas ✨\n"
+    "Elige la agencia y te muestro todo 👇\n"
+    "💙 Grupo Master RH · 🧡 Human Element · 🔧 JS Service · "
+    "🦁 HUNTER7 · 🤝 Connect.hr"
 )
 
 
 def santiago_menu_text() -> str:
     return (
-        f"Hola Santiago, soy {BOT_DISPLAY_NAME}.\n\n"
-        "Comandos de admin:\n"
+        f"¡Hola, Santiago! 👋 Soy {BOT_DISPLAY_NAME} 😊\n\n"
+        "🛠️ Comandos de admin:\n"
         "• /registrar <id de Telegram> [nombre] — da acceso a un reclutador\n"
         "• /resumen — resumen del día (también te lo mando solo a las "
         "9 de la noche)\n"
@@ -477,7 +480,7 @@ def avance_text_for(user_id: int) -> str:
 async def cmd_avance(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if update.effective_chat.type != "private":
         await update.message.reply_text(
-            "Tu avance se ve en privado, escríbeme directo."
+            "📊 Tu avance se ve en privado, escríbeme directo 😊"
         )
         return
     if not is_allowed(update.effective_user.id):
@@ -505,11 +508,11 @@ def build_resumen_text(today=None) -> str:
 
 async def cmd_resumen(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_santiago(update.effective_user.id):
-        await update.message.reply_text("Ese comando es solo para Santiago.")
+        await update.message.reply_text("🔒 Ese comando es solo para Santiago.")
         return
     if update.effective_chat.type != "private":
         await update.message.reply_text(
-            "El resumen es en privado, escríbeme directo."
+            "📊 El resumen es en privado, escríbeme directo 😊"
         )
         return
     await update.message.reply_text(build_resumen_text())
@@ -586,11 +589,11 @@ def _ficha_reminder_text(draft: dict) -> str:
     nombre = str((draft or {}).get("nombre") or "").strip()
     if nombre:
         return (
-            f"Te quedó una ficha a medias de {nombre} — ¿la terminamos? "
+            f"👋 Te quedó una ficha a medias de {nombre} — ¿la terminamos? "
             "Toca 📋 Nueva ficha para seguir donde ibas."
         )
     return (
-        "Te quedó una ficha a medias — ¿la terminamos? "
+        "👋 Te quedó una ficha a medias — ¿la terminamos? "
         "Toca 📋 Nueva ficha para seguir donde ibas."
     )
 
@@ -681,7 +684,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
     if update.effective_chat.type != "private":
         await update.message.reply_text(
-            "Hola, soy el asistente de Grupo Master RH. Escríbeme en privado "
+            "¡Hola! 👋 Soy el asistente de Grupo Master RH. Escríbeme en privado "
             "para capacitarte, preguntar o mandar fichas."
         )
         return
@@ -774,7 +777,7 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 async def cmd_vacantes(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if update.effective_chat.type != "private":
         await update.message.reply_text(
-            "Las vacantes se ven en privado, escríbeme directo."
+            "🏭 Las vacantes se ven en privado, escríbeme directo 😊"
         )
         return
     if not is_allowed(update.effective_user.id):
@@ -794,7 +797,7 @@ async def vacantes_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     if query.data.startswith("agency:"):
         agencia = query.data.split(":", 1)[1]
         await query.edit_message_text(
-            f"{agencia} — elige empresa:", reply_markup=agency_keyboard(agencia))
+            f"{EMOJI_AGENCIA.get(agencia, '🏢')} {agencia} — elige empresa 👇", reply_markup=agency_keyboard(agencia))
         return
     clave = query.data.split(":")[1]
     page = COMPANY_PAGES.get(clave)
@@ -813,7 +816,7 @@ async def vacantes_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 async def cmd_registrar(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
     if not is_santiago(user.id):
-        await update.message.reply_text("Ese comando es solo para Santiago.")
+        await update.message.reply_text("🔒 Ese comando es solo para Santiago.")
         return
     if len(context.args) < 1 or not context.args[0].isdigit():
         await update.message.reply_text(
@@ -864,8 +867,8 @@ async def reg_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         return ConversationHandler.END
     context.user_data["reg"] = {}
     await msg.reply_text(
-        "Vamos a registrarte para nómina. Te pido 3 datos, uno por uno.\n\n"
-        "1 de 3 · ¿Cuál es tu nombre completo?"
+        "¡Vamos a registrarte para nómina! 📝 Te pido 3 datos, uno por uno.\n\n"
+        "1️⃣ de 3 · ¿Cuál es tu nombre completo? 😊"
     )
     return REG_NOMBRE
 
@@ -874,13 +877,13 @@ async def reg_nombre(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     text = (update.message.text or "").strip()
     if not valid_nombre(text):
         await update.message.reply_text(
-            "Ese nombre no me suena completo. Escríbeme tu nombre completo, "
+            "🤔 Ese nombre no me suena completo. Escríbeme tu nombre completo, "
             "nombre y apellidos."
         )
         return REG_NOMBRE
     context.user_data["reg"]["nombre"] = text
     await update.message.reply_text(
-        "2 de 3 · ¿Cuál es tu número de cuenta o CLABE para pagarte?\n"
+        "2️⃣ de 3 · ¿Cuál es tu número de cuenta o CLABE para pagarte? 💳\n"
         "(Solo dígitos, sin espacios.)"
     )
     return REG_CUENTA
@@ -890,12 +893,12 @@ async def reg_cuenta(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     text = (update.message.text or "").strip()
     if not valid_cuenta(text):
         await update.message.reply_text(
-            "Ese número no me cuadra: la cuenta o CLABE son de 10 a 18 dígitos. "
+            "🤔 Ese número no me cuadra: la cuenta o CLABE son de 10 a 18 dígitos. "
             "Escríbelo de nuevo, solo números."
         )
         return REG_CUENTA
     context.user_data["reg"]["cuenta"] = "".join(c for c in text if c.isdigit())
-    await update.message.reply_text("3 de 3 · ¿En qué ciudad vives actualmente?")
+    await update.message.reply_text("3️⃣ de 3 · ¿En qué ciudad vives actualmente? 📍")
     return REG_CIUDAD
 
 
@@ -903,7 +906,7 @@ async def reg_ciudad(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     text = (update.message.text or "").strip()
     if not valid_ciudad(text):
         await update.message.reply_text(
-            "No te entendí. ¿En qué ciudad vives? Por ejemplo: Apodaca."
+            "🤔 No te entendí. ¿En qué ciudad vives? Por ejemplo: Apodaca."
         )
         return REG_CIUDAD
     context.user_data["reg"]["ciudad"] = text
@@ -916,11 +919,11 @@ async def reg_ciudad(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         ]
     )
     await update.message.reply_text(
-        "Revisa tus datos:\n\n"
-        f"Nombre: {reg['nombre']}\n"
-        f"Cuenta/CLABE: {reg['cuenta']}\n"
-        f"Ciudad: {reg['ciudad']}\n\n"
-        "¿Están bien?",
+        "👀 Revisa tus datos:\n\n"
+        f"👤 Nombre: {reg['nombre']}\n"
+        f"💳 Cuenta/CLABE: {reg['cuenta']}\n"
+        f"📍 Ciudad: {reg['ciudad']}\n\n"
+        "¿Están bien? 😊",
         reply_markup=keyboard,
     )
     return REG_CONFIRMAR
@@ -939,12 +942,12 @@ async def reg_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     if action == "restart":
         context.user_data["reg"] = {}
         await query.edit_message_text(
-            "Va de nuevo.\n\n1 de 3 · ¿Cuál es tu nombre completo?"
+            "Va de nuevo 🔁\n\n1️⃣ de 3 · ¿Cuál es tu nombre completo? 😊"
         )
         return REG_NOMBRE
     if action == "cancel":
         context.user_data.pop("reg", None)
-        await query.edit_message_text("Cancelado, no guardé nada.")
+        await query.edit_message_text("❌ Cancelado, no guardé nada.")
         return ConversationHandler.END
     # confirm
     reg = context.user_data.get("reg", {})
@@ -965,7 +968,7 @@ async def reg_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYP
         save_collection("registered", registered)
     context.user_data.pop("reg", None)
     await query.edit_message_text(
-        "✅ Listo, ya quedaste registrado. Santiago ya tiene tus datos para "
+        "🎉 ¡Listo! Ya quedaste registrado. Santiago ya tiene tus datos para "
         "nómina."
     )
     if query.message is not None:
@@ -1019,13 +1022,13 @@ async def start_training(update, context, query=None) -> None:
     step = max(0, min(step, len(TRAINING_STEPS) - 1))
     if done:
         await target.reply_text(
-            "Ya terminaste la capacitación. Te la repaso desde el inicio, "
+            "🎓 Ya terminaste la capacitación. Te la repaso desde el inicio, "
             "por si quieres repasar algún paso."
         )
         step = 0
     elif step > 0:
         await target.reply_text(
-            f"Vas en el paso {step + 1} de 12, seguimos ahí."
+            f"📚 Vas en el paso {step + 1} de 12, seguimos ahí 💪"
         )
     else:
         step = 0
@@ -1035,7 +1038,7 @@ async def start_training(update, context, query=None) -> None:
 async def cmd_capacitacion(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if update.effective_chat.type != "private":
         await update.message.reply_text(
-            "La capacitación es en privado, escríbeme directo."
+            "🎓 La capacitación es en privado, escríbeme directo 😊"
         )
         return
     if not is_allowed(update.effective_user.id):
@@ -1071,7 +1074,7 @@ async def train_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         recs[str(user.id)] = rec
         save_recruiters(recs)
         await query.edit_message_text(
-            "¡Listo! Terminaste la capacitación 🎉\n\n"
+            "🎉 ¡Listo! Terminaste la capacitación 🎓\n\n"
             "Recuerda el protocolo: publica, únete a grupos, informa, valida, "
             "captura la ficha, confirma asistencia, recuerda por quién va y da "
             "seguimiento hasta tu pago. Si te queda alguna duda, pregúntame "
@@ -1113,7 +1116,7 @@ def _empresa_keyboard() -> InlineKeyboardMarkup:
     rows = []
     for agencia, claves in AGENCIAS.items():
         rows.append([InlineKeyboardButton(
-            f"{EMPRESAS[c]['nombre']} ({agencia})",
+            f"{EMOJI_EMPRESA.get(c, '🏭')} {EMPRESAS[c]['nombre']} ({agencia})",
             callback_data=f"ficha:empresa:{c}") for c in claves])
     return InlineKeyboardMarkup(rows)
 
@@ -1126,7 +1129,7 @@ def _puesto_keyboard(empresa: str) -> InlineKeyboardMarkup:
             break
     return InlineKeyboardMarkup(
         [
-            [InlineKeyboardButton(p, callback_data=f"ficha:puesto:{p}")]
+            [InlineKeyboardButton(f"💼 {p}", callback_data=f"ficha:puesto:{p}")]
             for p in puestos
         ]
     )
@@ -1148,7 +1151,7 @@ async def _pedir_punto_y_hora(msg, context) -> int:
             [InlineKeyboardButton("✏️ Escribir otro punto", callback_data="ficha:punto:otro")],
         ])
         await msg.reply_text(
-            "8 y 9 de 10 · Punto y hora de la cita (sugerido según su colonia):\n\n"
+            "8 y 9 de 10 · 📍 Punto y hora de la cita (sugerido según su colonia):\n\n"
             + texto_sugerencia(sug) + "\n\n¿Confirmo este punto?",
             reply_markup=keyboard)
         return FICHA_PUNTO
@@ -1157,7 +1160,7 @@ async def _pedir_punto_y_hora(msg, context) -> int:
         return await _pedir_hora(msg, context)
     context.user_data["ficha_manual_punto"] = True
     await msg.reply_text(
-        f"8 de 10 · Punto de cita de {ficha.get('empresa')}: "
+        f"8 de 10 · 📍 Punto de cita de {ficha.get('empresa')}: "
         f"{e.get('cita_punto') or 'se confirma con Santiago'}.\n"
         "Escríbeme el punto exacto confirmado (no inventes parada):")
     return FICHA_PUNTO
@@ -1168,9 +1171,9 @@ async def _pedir_hora(msg, context=None) -> int:
     clave = _clave_empresa(ficha)
     horas = EMPRESAS.get(clave, {}).get("cita_horas") or ["9:00", "10:00"]
     keyboard = InlineKeyboardMarkup([[
-        InlineKeyboardButton(f"{h} a. m.", callback_data=f"ficha:hora:{h}")
+        InlineKeyboardButton(f"⏰ {h} a. m.", callback_data=f"ficha:hora:{h}")
         for h in horas]])
-    await msg.reply_text("8 de 10 · ¿A qué hora es la cita?", reply_markup=keyboard)
+    await msg.reply_text("8 de 10 · ⏰ ¿A qué hora es la cita?", reply_markup=keyboard)
     return FICHA_HORA
 
 
@@ -1185,11 +1188,11 @@ async def _pedir_punto(msg, context) -> int:
             [InlineKeyboardButton("✏️ Escribir otro punto", callback_data="ficha:punto:otro")],
         ])
         await msg.reply_text(
-            f"9 de 10 · ¿Punto de encuentro?\nOficial: {punto}.",
+            f"9 de 10 · 📍 ¿Punto de encuentro?\nOficial: {punto}.",
             reply_markup=keyboard)
         return FICHA_PUNTO
     context.user_data["ficha_manual_punto"] = True
-    await msg.reply_text("9 de 10 · Escríbeme el punto exacto confirmado:")
+    await msg.reply_text("9 de 10 · 📍 Escríbeme el punto exacto confirmado:")
     return FICHA_PUNTO
 
 
@@ -1209,42 +1212,42 @@ async def _resume_ficha(msg, update, context) -> int:
     ficha = context.user_data["ficha"]
     resumen = draft_summary(ficha)
     if resumen:
-        await msg.reply_text(f"Seguimos donde ibas. Ya tengo: {resumen}.")
+        await msg.reply_text(f"👋 Seguimos donde ibas. Ya tengo: {resumen}.")
     missing = next_missing_field(ficha)
     if missing is None:
         await msg.reply_text(
-            f"Ya tienes la ficha completa, revísala:\n\n"
-            f"{format_ficha(ficha)}\n\n¿La mando a Santiago?",
+            f"🎉 Ya tienes la ficha completa, revísala:\n\n"
+            f"{format_ficha(ficha)}\n\n¿La mando a Santiago? 📨",
             reply_markup=_confirm_keyboard(),
         )
         return FICHA_CONFIRMAR
     if missing == "nombre":
-        await msg.reply_text("1 de 10 · Nombre completo del candidato:")
+        await msg.reply_text("1 de 10 · 👤 Nombre completo del candidato:")
         return FICHA_NOMBRE
     if missing == "edad":
-        await msg.reply_text("2 de 10 · Edad del candidato:")
+        await msg.reply_text("2 de 10 · 🎂 Edad del candidato:")
         return FICHA_EDAD
     if missing == "telefono":
-        await msg.reply_text("3 de 10 · Teléfono / WhatsApp del candidato:")
+        await msg.reply_text("3 de 10 · 📱 Teléfono / WhatsApp del candidato:")
         return FICHA_TELEFONO
     if missing == "colonia":
-        await msg.reply_text("4 de 10 · Colonia donde vive el candidato:")
+        await msg.reply_text("4 de 10 · 📍 Colonia donde vive el candidato:")
         return FICHA_COLONIA
     if missing == "empresa":
         await msg.reply_text(
-            "5 de 10 · ¿Para qué empresa es la entrevista?",
+            "5 de 10 · 🏭 ¿Para qué empresa es la entrevista?",
             reply_markup=_empresa_keyboard(),
         )
         return FICHA_EMPRESA
     if missing == "puesto":
         await msg.reply_text(
-            f"Empresa: {ficha.get('empresa')}\n\n6 de 10 · ¿Qué puesto?",
+            f"🏭 Empresa: {ficha.get('empresa')}\n\n6 de 10 · 💼 ¿Qué puesto?",
             reply_markup=_puesto_keyboard(ficha.get("empresa") or ""),
         )
         return FICHA_PUESTO
     if missing == "fecha":
         await msg.reply_text(
-            "7 de 10 · ¿Qué fecha es la entrevista? (DD/MM, por ejemplo 05/12)"
+            "7 de 10 · 📅 ¿Qué fecha es la entrevista? (DD/MM, por ejemplo 05/12)"
         )
         return FICHA_FECHA
     if missing == "punto_hora":
@@ -1253,10 +1256,10 @@ async def _resume_ficha(msg, update, context) -> int:
         if not ficha.get("punto"):
             return await _pedir_punto(msg, context)
         await msg.reply_text(
-            "9 de 10 · ¿A qué hora es la cita? Escríbela como HH:MM, por ejemplo 9:30.")
+            "9 de 10 · ⏰ ¿A qué hora es la cita? Escríbela como HH:MM, por ejemplo 9:30.")
         return FICHA_HORA_MANUAL
     await msg.reply_text(
-        "10 de 10 · ¿Quién es el líder de este candidato?\n"
+        "10 de 10 · 👑 ¿Quién es el líder de este candidato?\n"
         "Escribe el nombre o escribe «no» si no hay líder."
     )
     return FICHA_LIDER
@@ -1297,10 +1300,10 @@ async def ficha_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
         context.user_data["ficha"]["empresa"] = EMPRESAS[preset]["nombre"]
         _save_ficha_draft(update, context)
     await msg.reply_text(
-        "Vamos a armar la ficha de tu candidato"
+        "📋 ¡Vamos a armar la ficha de tu candidato"
         + (f" para {EMPRESAS[preset]['nombre']}" if preset else "")
-        + ". Te pido los datos uno por uno.\n\n"
-        "1 de 10 · Nombre completo del candidato:"
+        + ". Te pido los datos uno por uno 😊\n\n"
+        "1 de 10 · 👤 Nombre completo del candidato:"
     )
     return FICHA_NOMBRE
 
@@ -1309,13 +1312,13 @@ async def ficha_nombre(update: Update, context: ContextTypes.DEFAULT_TYPE) -> in
     text = (update.message.text or "").strip()
     if not valid_nombre(text):
         await update.message.reply_text(
-            "Ese nombre no me suena completo. Escríbeme el nombre completo "
+            "🤔 Ese nombre no me suena completo. Escríbeme el nombre completo "
             "del candidato."
         )
         return FICHA_NOMBRE
     context.user_data["ficha"]["nombre"] = text
     _save_ficha_draft(update, context)
-    await update.message.reply_text("2 de 10 · Edad del candidato:")
+    await update.message.reply_text("2 de 10 · 🎂 Edad del candidato:")
     return FICHA_EDAD
 
 
@@ -1323,12 +1326,12 @@ async def ficha_edad(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     text = (update.message.text or "").strip()
     if not valid_edad(text):
         await update.message.reply_text(
-            "La edad debe ser un número entre 18 y 70. Escríbela de nuevo."
+            "🎂 La edad debe ser un número entre 18 y 70. Escríbela de nuevo 🙏"
         )
         return FICHA_EDAD
     context.user_data["ficha"]["edad"] = "".join(c for c in text if c.isdigit())
     _save_ficha_draft(update, context)
-    await update.message.reply_text("3 de 10 · Teléfono / WhatsApp del candidato:")
+    await update.message.reply_text("3 de 10 · 📱 Teléfono / WhatsApp del candidato:")
     return FICHA_TELEFONO
 
 
@@ -1336,31 +1339,31 @@ async def ficha_telefono(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     text = (update.message.text or "").strip()
     if not valid_telefono(text):
         await update.message.reply_text(
-            "Ese teléfono no me cuadra: son 10 dígitos (puedes poner +52 al "
+            "📱 Ese teléfono no me cuadra: son 10 dígitos (puedes poner +52 al "
             "inicio). Escríbelo de nuevo."
         )
         return FICHA_TELEFONO
     context.user_data["ficha"]["telefono"] = text
     _save_ficha_draft(update, context)
-    await update.message.reply_text("4 de 10 · Colonia donde vive el candidato:")
+    await update.message.reply_text("4 de 10 · 📍 Colonia donde vive el candidato:")
     return FICHA_COLONIA
 
 
 async def ficha_colonia(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     text = (update.message.text or "").strip()
     if len(text) < 3:
-        await update.message.reply_text("No te entendí. ¿En qué colonia vive?")
+        await update.message.reply_text("🤔 No te entendí. ¿En qué colonia vive?")
         return FICHA_COLONIA
     context.user_data["ficha"]["colonia"] = text
     _save_ficha_draft(update, context)
     empresa = context.user_data["ficha"].get("empresa")
     if empresa:
         await update.message.reply_text(
-            f"Empresa: {empresa}\n\n6 de 10 · ¿Qué puesto?",
+            f"🏭 Empresa: {empresa}\n\n6 de 10 · 💼 ¿Qué puesto?",
             reply_markup=_puesto_keyboard(empresa))
         return FICHA_PUESTO
     await update.message.reply_text(
-        "5 de 10 · ¿Para qué empresa es la entrevista?",
+        "5 de 10 · 🏭 ¿Para qué empresa es la entrevista?",
         reply_markup=_empresa_keyboard(),
     )
     return FICHA_EMPRESA
@@ -1378,7 +1381,7 @@ async def ficha_empresa_callback(update: Update, context: ContextTypes.DEFAULT_T
         # Botón viejo o desconocido: se vuelve a pedir la empresa sin
         # romper el flujo ni guardar una empresa inválida.
         await query.edit_message_text(
-            "Elige una empresa:",
+            "🏭 Elige una empresa 👇",
             reply_markup=_empresa_keyboard(),
         )
         return FICHA_EMPRESA
@@ -1386,7 +1389,7 @@ async def ficha_empresa_callback(update: Update, context: ContextTypes.DEFAULT_T
     context.user_data["ficha"]["empresa"] = nombre
     _save_ficha_draft(update, context)
     await query.edit_message_text(
-        f"Empresa: {nombre}\n\n6 de 10 · ¿Qué puesto?",
+        f"🏭 Empresa: {nombre}\n\n6 de 10 · 💼 ¿Qué puesto?",
         reply_markup=_puesto_keyboard(nombre),
     )
     return FICHA_PUESTO
@@ -1413,7 +1416,7 @@ async def ficha_puesto_callback(update: Update, context: ContextTypes.DEFAULT_TY
     context.user_data["ficha"]["puesto"] = puesto
     _save_ficha_draft(update, context)
     await query.edit_message_text(
-        f"Puesto: {puesto}\n\n7 de 10 · ¿Qué fecha es la entrevista? (DD/MM, por ejemplo 05/12)"
+        f"💼 Puesto: {puesto}\n\n7 de 10 · 📅 ¿Qué fecha es la entrevista? (DD/MM, por ejemplo 05/12)"
     )
     return FICHA_FECHA
 
@@ -1422,7 +1425,7 @@ async def ficha_fecha(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
     text = (update.message.text or "").strip()
     if not valid_fecha(text):
         await update.message.reply_text(
-            "La fecha debe ser DD/MM, por ejemplo 05/12. Escríbela de nuevo."
+            "📅 La fecha debe ser DD/MM, por ejemplo 05/12. Escríbela de nuevo 🙏"
         )
         return FICHA_FECHA
     context.user_data["ficha"]["fecha"] = text
@@ -1450,7 +1453,7 @@ async def ficha_punto_callback(update: Update, context: ContextTypes.DEFAULT_TYP
             clave, ficha.get("colonia") or "")
         if not sug:
             context.user_data["ficha_manual_punto"] = True
-            await query.edit_message_text("Escríbeme el punto exacto confirmado:")
+            await query.edit_message_text("📍 Escríbeme el punto exacto confirmado:")
             return FICHA_PUNTO
         ficha["punto"] = sug["punto"]
         ficha["hora"] = sug["cita"] + " a. m."
@@ -1461,7 +1464,7 @@ async def ficha_punto_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     elif action == "otro":
         context.user_data["ficha_manual_punto"] = True
         _save_ficha_draft(update, context)
-        await query.edit_message_text("Escríbeme el punto exacto confirmado:")
+        await query.edit_message_text("📍 Escríbeme el punto exacto confirmado:")
         return FICHA_PUNTO
     elif action == "autozone" and clave in ("NIDEC", "DALTILE"):
         ficha["punto"] = "AutoZone del centro de Apodaca"
@@ -1470,10 +1473,10 @@ async def ficha_punto_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     _save_ficha_draft(update, context)
     if not ficha.get("hora"):
         await query.edit_message_text(
-            "9 de 10 · ¿A qué hora es la cita? Escríbela como HH:MM, por ejemplo 9:30.")
+            "9 de 10 · ⏰ ¿A qué hora es la cita? Escríbela como HH:MM, por ejemplo 9:30.")
         return FICHA_HORA_MANUAL
     await query.edit_message_text(
-        "10 de 10 · ¿Quién es el líder de este candidato?\n"
+        "10 de 10 · 👑 ¿Quién es el líder de este candidato?\n"
         "Escribe el nombre o escribe «no» si no hay líder.")
     return FICHA_LIDER
 
@@ -1482,7 +1485,7 @@ async def ficha_punto_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     text = (update.message.text or "").strip()
     ficha = context.user_data["ficha"]
     if len(text) < 3:
-        await update.message.reply_text("Escríbeme el punto exacto confirmado:")
+        await update.message.reply_text("📍 Escríbeme el punto exacto confirmado:")
         return FICHA_PUNTO
     ficha["punto"] = text
     sug = context.user_data.get("ficha_sugerencia") or {}
@@ -1495,11 +1498,11 @@ async def ficha_punto_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if not ficha.get("hora"):
         _save_ficha_draft(update, context)
         await update.message.reply_text(
-            "9 de 10 · ¿A qué hora es la cita? Escríbela como HH:MM, por ejemplo 9:30.")
+            "9 de 10 · ⏰ ¿A qué hora es la cita? Escríbela como HH:MM, por ejemplo 9:30.")
         return FICHA_HORA_MANUAL
     _save_ficha_draft(update, context)
     await update.message.reply_text(
-        "10 de 10 · ¿Quién es el líder de este candidato?\n"
+        "10 de 10 · 👑 ¿Quién es el líder de este candidato?\n"
         "Escribe el nombre o escribe «no» si no hay líder.")
     return FICHA_LIDER
 
@@ -1510,13 +1513,13 @@ async def ficha_hora_manual(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     hora = normalizar_hora(text)
     if not hora:
         await update.message.reply_text(
-            "La hora debe ser HH:MM, por ejemplo 9:30. Escríbela de nuevo."
+            "⏰ La hora debe ser HH:MM, por ejemplo 9:30. Escríbela de nuevo 🙏"
         )
         return FICHA_HORA_MANUAL
     context.user_data["ficha"]["hora"] = hora
     _save_ficha_draft(update, context)
     await update.message.reply_text(
-        "10 de 10 · ¿Quién es el líder de este candidato?\n"
+        "10 de 10 · 👑 ¿Quién es el líder de este candidato?\n"
         "Escribe el nombre o escribe «no» si no hay líder."
     )
     return FICHA_LIDER
@@ -1528,7 +1531,7 @@ async def ficha_lider(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
     _save_ficha_draft(update, context)
     ficha = format_ficha(context.user_data["ficha"])
     await update.message.reply_text(
-        f"Revisa la ficha:\n\n{ficha}\n\n¿La mando a Santiago?",
+        f"👀 Revisa la ficha:\n\n{ficha}\n\n¿La mando a Santiago? 📨",
         reply_markup=_confirm_keyboard(),
     )
     return FICHA_CONFIRMAR
@@ -1550,7 +1553,7 @@ async def ficha_confirm_callback(update: Update, context: ContextTypes.DEFAULT_T
         context.user_data.pop("ficha_manual_punto", None)
         context.user_data.pop("ficha_sugerencia", None)
         await query.edit_message_text(
-            "Va de nuevo.\n\n1 de 10 · Nombre completo del candidato:"
+            "Va de nuevo 🔁\n\n1 de 10 · 👤 Nombre completo del candidato:"
         )
         return FICHA_NOMBRE
     if action == "cancel":
@@ -1558,7 +1561,7 @@ async def ficha_confirm_callback(update: Update, context: ContextTypes.DEFAULT_T
             return ConversationHandler.END
         clear_draft(update.effective_user.id)
         context.user_data.pop("ficha", None)
-        await query.edit_message_text("Cancelado, no guardé nada.")
+        await query.edit_message_text("❌ Cancelado, no guardé nada.")
         if query.message is not None:
             await send_menu_footer(query.message, update.effective_user.id)
         return ConversationHandler.END
@@ -1620,12 +1623,12 @@ async def _enviar_ficha(query, update, context, ficha) -> None:
             sent = False
     if sent:
         await query.edit_message_text(
-            f"✅ Ya se la mandé a Santiago:\n\n{ficha}\n\n"
-            "La guardé en tu historial, la ves con /avance."
+            f"🎉 ¡Ya se la mandé a Santiago! ✅\n\n{ficha}\n\n"
+            "La guardé en tu historial, la ves con 📊 Mi avance."
         )
     else:
         await query.edit_message_text(
-            "No pude mandársela a Santiago por Telegram. Guárdala y "
+            "😕 No pude mandársela a Santiago por Telegram. Guárdala y "
             f"mándasela por WhatsApp:\n\n{ficha}"
         )
     if query.message is not None:
@@ -1645,23 +1648,23 @@ async def ofrezco_start(update, context) -> int:
         await msg.reply_text(NOT_REGISTERED_TEXT)
         return ConversationHandler.END
     context.user_data["ofrezco"] = {}
-    await msg.reply_text("Te digo qué empresa le queda.\n\n1 de 4 · ¿Qué edad tiene?")
+    await msg.reply_text("🤔 ¡Te digo qué empresa le queda! ✨\n\n1 de 4 · 🎂 ¿Qué edad tiene?")
     return REC_EDAD
 
 
 async def ofrezco_edad(update, context) -> int:
     text = (update.message.text or "").strip()
     if not valid_edad(text):
-        await update.message.reply_text("Edad entre 18 y 70, escríbela de nuevo.")
+        await update.message.reply_text("🎂 Edad entre 18 y 70, escríbela de nuevo 🙏")
         return REC_EDAD
     context.user_data["ofrezco"]["edad"] = int("".join(c for c in text if c.isdigit()))
     kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("Primaria", callback_data="ofrezco:esc:1"),
-         InlineKeyboardButton("Secundaria", callback_data="ofrezco:esc:2")],
-        [InlineKeyboardButton("Preparatoria técnica", callback_data="ofrezco:esc:3"),
-         InlineKeyboardButton("Sin estudios/comprobante", callback_data="ofrezco:esc:0")],
+        [InlineKeyboardButton("🎒 Primaria", callback_data="ofrezco:esc:1"),
+         InlineKeyboardButton("📚 Secundaria", callback_data="ofrezco:esc:2")],
+        [InlineKeyboardButton("🛠️ Preparatoria técnica", callback_data="ofrezco:esc:3"),
+         InlineKeyboardButton("📄 Sin estudios/comprobante", callback_data="ofrezco:esc:0")],
     ])
-    await update.message.reply_text("2 de 4 · ¿Último estudio terminado?", reply_markup=kb)
+    await update.message.reply_text("2 de 4 · 🎓 ¿Último estudio terminado?", reply_markup=kb)
     return REC_ESCOLARIDAD
 
 
@@ -1670,11 +1673,11 @@ async def ofrezco_escolaridad(update, context) -> int:
     await query.answer()
     context.user_data["ofrezco"]["escolaridad"] = int(query.data.split(":")[2])
     kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("Fijo de día", callback_data="ofrezco:turno:fijo")],
-        [InlineKeyboardButton("Puede rotar", callback_data="ofrezco:turno:rotativo")],
-        [InlineKeyboardButton("Acepta 12 horas", callback_data="ofrezco:turno:12h")],
+        [InlineKeyboardButton("☀️ Fijo de día", callback_data="ofrezco:turno:fijo")],
+        [InlineKeyboardButton("🔄 Puede rotar", callback_data="ofrezco:turno:rotativo")],
+        [InlineKeyboardButton("🕛 Acepta 12 horas", callback_data="ofrezco:turno:12h")],
     ])
-    await query.edit_message_text("3 de 4 · ¿Qué turno puede?", reply_markup=kb)
+    await query.edit_message_text("3 de 4 · 🕐 ¿Qué turno puede?", reply_markup=kb)
     return REC_TURNO
 
 
@@ -1682,14 +1685,14 @@ async def ofrezco_turno(update, context) -> int:
     query = update.callback_query
     await query.answer()
     context.user_data["ofrezco"]["turno"] = query.data.split(":")[2]
-    await query.edit_message_text("4 de 4 · ¿En qué colonia y municipio vive?")
+    await query.edit_message_text("4 de 4 · 📍 ¿En qué colonia y municipio vive?")
     return REC_COLONIA
 
 
 async def ofrezco_colonia(update, context) -> int:
     colonia = (update.message.text or "").strip()
     if len(colonia) < 3:
-        await update.message.reply_text("¿En qué colonia y municipio vive?")
+        await update.message.reply_text("📍 ¿En qué colonia y municipio vive?")
         return REC_COLONIA
     d = context.user_data.pop("ofrezco", {})
     from companies import recomendar
@@ -1809,7 +1812,7 @@ async def qa_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     empresa = routes.detectar_empresa(question)
     if empresa is None and any(c in routes.normalizar(question) for c in ("pcn", "piasa", "kronos")):
         await update.message.reply_text(
-            "PCN y PIASA ya no son empresas activas. Ofrece una de las 9 de /vacantes.")
+            "ℹ️ PCN y PIASA ya no son empresas activas. Ofrece una de las 9 de 🏭 Vacantes.")
         return
     if routes.es_pregunta_ruta(question):
         if empresa is None:
@@ -1829,7 +1832,7 @@ async def qa_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         answer = await ai.ask(question)
     except Exception:
         await update.message.reply_text(
-            "No pude consultar en este momento, inténtalo de nuevo en un rato."
+            "😕 No pude consultar en este momento, inténtalo de nuevo en un rato 🙏"
         )
         return
     await update.message.reply_text(answer)
@@ -1852,7 +1855,7 @@ async def group_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if not (mentioned or replied_to_bot):
         return
     await msg.reply_text(
-        "Hola, en el grupo solo respondo comandos: /capacitacion, /vacantes, "
+        "¡Hola! 👋 En el grupo solo respondo comandos: /capacitacion, /vacantes, "
         "/ficha, /registrarme y /ayuda. Para platicar, escríbeme en privado."
     )
 
@@ -1875,7 +1878,7 @@ async def cmd_cancelar(update: Update, context: ContextTypes.DEFAULT_TYPE) -> in
     context.user_data.pop("ficha", None)
     context.user_data.pop("ficha_manual_punto", None)
     context.user_data.pop("ficha_sugerencia", None)
-    await update.message.reply_text("Cancelado, no guardé nada.")
+    await update.message.reply_text("❌ Cancelado, no guardé nada.")
     if update.effective_chat.type == "private":
         await send_menu_footer(update.message, update.effective_user.id)
     return ConversationHandler.END

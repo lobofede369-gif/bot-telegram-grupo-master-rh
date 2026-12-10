@@ -5,6 +5,19 @@ PCN y PIASA ya no son activas: no están aquí.
 """
 from points import normalizar
 
+EMOJI_AGENCIA = {
+    "Grupo Master RH": "💙",
+    "Human Element": "🧡",
+    "JS Service": "🔧",
+    "HUNTER7": "🦁",
+    "Connect.hr": "🤝",
+}
+EMOJI_EMPRESA = {
+    "CEDIS": "🛒", "ASPEN": "🚗", "BREMBO": "🛑", "INDALUM": "🏭",
+    "LENOVO": "💻", "ALCO": "🥚", "PANDUIT": "🔌", "NIDEC": "⚙️",
+    "DALTILE": "🏺",
+}
+
 # agencia -> claves de empresa, en orden de presentación
 AGENCIAS = {
     "Grupo Master RH": ["NIDEC", "DALTILE"],
@@ -135,23 +148,23 @@ def recomendar(edad, escolaridad, turno, colonia):
         s, m = 0, []
         if turno == "fijo":
             s += 3
-            m.append("turno fijo de día" if e["fijo_dia"]
-                     else "Planta 2 fijo lun-jue (pide 6 meses ensamble)")
+            m.append("☀️ turno fijo de día" if e["fijo_dia"]
+                     else "☀️ Planta 2 fijo lun-jue (pide 6 meses ensamble)")
         if turno == "12h" and clave in ("NIDEC", "INDALUM"):
             s += 3
-            m.append("opción 12 horas")
+            m.append("🕛 opción 12 horas")
         if not e["experiencia"]:
             s += 1
-            m.append("con o sin experiencia")
+            m.append("🌱 con o sin experiencia")
         if e["sexo"] == "hombres":
-            m.append("solo hombres")
+            m.append("👨 solo hombres")
         scores[clave], motivos[clave] = s, m
     for palabras, bonus in _ZONAS:
         if any(p in col for p in palabras):
             for clave, b in bonus.items():
                 if clave in scores:
                     scores[clave] += b
-                    motivos[clave].append("ruta/recorrido por su zona")
+                    motivos[clave].append("🚌 ruta/recorrido por su zona")
             break
     orden = sorted(scores, key=lambda c: -scores[c])
     return [(c, motivos[c]) for c in orden[:4]]
@@ -160,15 +173,15 @@ def recomendar(edad, escolaridad, turno, colonia):
 def texto_recomendacion(edad, escolaridad, turno, colonia):
     recs = recomendar(edad, escolaridad, turno, colonia)
     if not recs:
-        return ("Con esos datos ninguna de las 9 le queda segura. "
-                "No fuerces la cita: guarda sus datos y confirma con Santiago.")
-    lineas = ["Empresas que le quedan, en orden:"]
+        return ("😕 Con esos datos ninguna de las 9 le queda segura.\n"
+                "No fuerces la cita: guarda sus datos y confirma con Santiago 🙏")
+    lineas = ["✨ ¡Estas empresas le quedan! En orden:"]
     for clave, motivos in recs:
         e = EMPRESAS[clave]
         extra = (" — " + "; ".join(motivos)) if motivos else ""
         lineas.append(
-            f"• {e['nombre']} ({e['agencia']}): tu pago ${e['pago']:,}, "
-            f"garantía {e['garantia']}{extra}")
-    lineas.append("\nConfirma colonia exacta, papelería y reingreso antes "
-                  "de citar. Toca una empresa para verla o hacer su ficha.")
+            f"{EMOJI_EMPRESA.get(clave, '🏭')} {e['nombre']} ({e['agencia']}): "
+            f"💰 tu pago ${e['pago']:,}, garantía {e['garantia']}{extra}")
+    lineas.append("\n📌 Antes de citar confirma colonia exacta, papelería y "
+                  "reingreso. Toca una empresa para verla o hacer su ficha 👇")
     return "\n".join(lineas)

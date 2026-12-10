@@ -97,21 +97,21 @@ def format_ficha(d: dict) -> str:
     reagendo = " (REAGENDO)" if d.get("reagendo") else ""
     if empresa == "Lenovo":
         return (
-            f"NOMBRE: {d.get('nombre','')}\nEMPRESA: Lenovo\nAGENCIA: HUNTER7\n"
-            f"VACANTE: {d.get('puesto','Ayudante General')}\nEDAD: {d.get('edad','')}\n"
-            f"TELÉFONO: {d.get('telefono','')}\nCOLONIA: {d.get('colonia','')}\n"
-            f"PUNTO DE RECLUTAMIENTO: {d.get('punto','')}\nHORA: {d.get('hora','')}\n"
-            f"FECHA: {fecha}{reagendo}\nRECLUTADOR: {d.get('reclutador','')}"
+            f"📌NOMBRE: {d.get('nombre','')}\n🏭EMPRESA: Lenovo\n🦁AGENCIA: HUNTER7\n"
+            f"💼VACANTE: {d.get('puesto','Ayudante General')}\n🎂EDAD: {d.get('edad','')}\n"
+            f"📱TELÉFONO: {d.get('telefono','')}\n📍COLONIA: {d.get('colonia','')}\n"
+            f"📍PUNTO DE RECLUTAMIENTO: {d.get('punto','')}\n⏰HORA: {d.get('hora','')}\n"
+            f"📅FECHA: {fecha}{reagendo}\n👤RECLUTADOR: {d.get('reclutador','')}"
         )
     if empresa in ("NIDEC", "DALTILE"):
         return (
-            f"Nombre del Reclutador: {d.get('reclutador','')}\n"
-            f"Empresa para la que citan a sus candidatos: {empresa}\n"
-            f"Número de contacto del candidato: {d.get('telefono','')}\n"
-            f"Nombre: {d.get('nombre','')}\nEdad: {d.get('edad','')}\n"
-            f"Dirección: {d.get('colonia','')}\nRuta: {d.get('punto','')}\n"
-            f"Puesto: {d.get('puesto','')}\n"
-            f"Día y Horario: {fecha}{reagendo} {d.get('hora','')}"
+            f"👤 Nombre del Reclutador: {d.get('reclutador','')}\n"
+            f"🏭 Empresa para la que citan a sus candidatos: {empresa}\n"
+            f"📱 Número de contacto del candidato: {d.get('telefono','')}\n"
+            f"📌 Nombre: {d.get('nombre','')}\n🎂 Edad: {d.get('edad','')}\n"
+            f"📍 Dirección: {d.get('colonia','')}\n🚌 Ruta: {d.get('punto','')}\n"
+            f"💼 Puesto: {d.get('puesto','')}\n"
+            f"📅 Día y Horario: {fecha}{reagendo} {d.get('hora','')}"
         )
     # CEDIS/Brembo/Indalum y ASPEN/Panduit/ALCO adaptado
     titulo = "CEDIS SORIANA SALINAS" if empresa == "CEDIS Salinas" else empresa.upper()

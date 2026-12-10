@@ -119,11 +119,11 @@ def texto_dinero(fichas: list[dict]) -> str:
     fichas = fichas or []
     if not fichas:
         return (
-            "Todavía no tienes fichas registradas. Cuando mandes tu "
+            "🌱 Todavía no tienes fichas registradas. Cuando mandes tu "
             "primera ficha con /ficha, aquí te llevo la cuenta."
         )
     est = estimate_money(fichas)
-    lines = [f"Llevas {len(fichas)} ficha(s) enviada(s):"]
+    lines = [f"📋 Llevas {len(fichas)} ficha(s) enviada(s):"]
     for empresa, entry in est["by_company"].items():
         if empresa in PAGO_FIJO:
             lines.append(
@@ -134,7 +134,7 @@ def texto_dinero(fichas: list[dict]) -> str:
             lines.append(f"• {empresa}: {entry['count']} (sin tarifa registrada)")
     lines.append("")
     lines.append(
-        f"Estimado total: {_fmt_money(est['total'])}. Es estimado: solo "
+        f"💰 Estimado total: {_fmt_money(est['total'])}. Es estimado: solo "
         "cuentan los candidatos válidos, los que se queden sus 2 días de "
         "trabajo. El pago real lo confirma Santiago."
     )
@@ -152,7 +152,7 @@ def texto_avance(nombre: str, training_step: int, training_done: bool,
         cap = f"📚 Capacitación: vas en el paso {paso} de 12."
     else:
         cap = "📚 Capacitación: todavía no empiezas (usa /capacitacion)."
-    lines = [f"Tu avance, {nombre}:", "", cap, ""]
+    lines = [f"📊 Tu avance, {nombre}:", "", cap, ""]
     if not fichas:
         lines.append("📋 Fichas enviadas: ninguna todavía.")
     else:
@@ -298,12 +298,12 @@ def texto_resumen(
 
     if not hoy and not terminaron and not a_medias and not pendientes and not dinero:
         return (
-            f"Resumen de hoy, {_fecha_larga(today)}:\n\n"
-            "Hoy no hubo movimiento: sin fichas, sin avances de "
+            f"📊 Resumen de hoy, {_fecha_larga(today)}:\n\n"
+            "😴 Hoy no hubo movimiento: sin fichas, sin avances de "
             "capacitación y sin borradores pendientes."
         )
 
-    lines = [f"Resumen de hoy, {_fecha_larga(today)}:", ""]
+    lines = [f"📊 Resumen de hoy, {_fecha_larga(today)}:", ""]
     if hoy:
         lines.append(f"📋 Fichas de hoy ({len(hoy)}):")
         for uid, fs in por_reclutador.items():

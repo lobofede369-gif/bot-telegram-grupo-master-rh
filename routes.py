@@ -913,7 +913,7 @@ def _texto_ruta_cedis(texto: str) -> str:
             else:
                 hay_ruta = True
                 todas_solo_dia = todas_solo_dia and bool(e.get("solo_dia"))
-                partes.append(f"Ruta {e['ruta']}: {e['paradas']}")
+                partes.append(f"🚌 Ruta {e['ruta']}: {e['paradas']}")
             sug = (
                 suggest_cedis_point(e["punto_alias"])
                 if e.get("punto_alias")
@@ -944,7 +944,7 @@ def _texto_ruta_cedis(texto: str) -> str:
                 partes.append(
                     "Estas rutas solo tienen horario de día en el croquis."
                 )
-            partes.append("Hay que estar en la parada 10 minutos antes.")
+            partes.append("⏰ Hay que estar en la parada 10 minutos antes.")
         return "\n".join(partes)
     # Sin ruta que coincida: si el punto sí se reconoce, se da el punto
     # y se deriva la parada diaria; si no, se deriva todo.
@@ -966,11 +966,11 @@ def _texto_ruta_nidec(texto: str) -> str:
     if entradas:
         partes = ["🚌 Sí, hay ruta de NIDEC:"]
         for e in entradas:
-            partes.append(f"Ruta {e['ruta']}: {e['paradas']}")
+            partes.append(f"🚌 Ruta {e['ruta']}: {e['paradas']}")
             if e.get("nota"):
                 partes.append(e["nota"])
         partes.append(ENTREVISTA_AUTOZONE)
-        partes.append("Hay que estar en la parada 10 minutos antes.")
+        partes.append("⏰ Hay que estar en la parada 10 minutos antes.")
         return "\n".join(partes)
     return (
         "NIDEC solo tiene 2 rutas: " + ZONAS_NIDEC + ". Si tu colonia no "
@@ -989,12 +989,12 @@ def _texto_ruta_pcn(texto: str) -> str:
                 partes.append(e["paradas"])
             else:
                 hay_parada = True
-                partes.append(f"Ruta {e['ruta']}: {e['paradas']}")
+                partes.append(f"🚌 Ruta {e['ruta']}: {e['paradas']}")
                 if e.get("nota"):
                     partes.append(e["nota"])
         partes.append(ENTREVISTA_AUTOZONE)
         if hay_parada:
-            partes.append("Hay que estar en la parada 10 minutos antes.")
+            partes.append("⏰ Hay que estar en la parada 10 minutos antes.")
         return "\n".join(partes)
     texto_n = normalizar(texto)
     for alias, nombre in MUNICIPIOS_PCN:
@@ -1017,7 +1017,7 @@ def _texto_ruta_piasa(texto: str) -> str:
     if entradas:
         partes = ["🚌 Sí, hay ruta de PIASA:"]
         for e in entradas:
-            partes.append(f"Ruta {e['ruta']}: {e['paradas']}")
+            partes.append(f"🚌 Ruta {e['ruta']}: {e['paradas']}")
             if e.get("nota"):
                 partes.append(e["nota"])
         partes.append(ENTREVISTA_AUTOZONE)
@@ -1025,7 +1025,7 @@ def _texto_ruta_piasa(texto: str) -> str:
             "Los documentos para la entrevista se confirman con el "
             "coordinador."
         )
-        partes.append("Hay que estar en la parada 10 minutos antes.")
+        partes.append("⏰ Hay que estar en la parada 10 minutos antes.")
         return "\n".join(partes)
     return (
         "PIASA tiene 4 rutas: Guadalupe–Apodaca, Colinas, Cantoral y "
