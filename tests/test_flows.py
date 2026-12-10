@@ -1239,27 +1239,27 @@ async def main():
         await _feed(_msg(29, "🤔 ¿Qué empresa le ofrezco?"))
         check(
             "despachador: botón ofrezco pide edad",
-            any("1 de 8 · 🎂 ¿Qué edad tiene?" in t for _, t in _texts()),
+            any("🎂 ¿Qué edad tiene?" in t for _, t in _texts()),
         )
         _SENT.clear()
         await _feed(_cq(30, "ofrezco:edad:30"))
         check(
             "despachador: botón edad 19 a 30 avanza a sexo",
-            any(s["m"] == "edit" and "2 de 8" in (s.get("text") or "")
+            any(s["m"] == "edit" and "👥 ¿Es hombre o mujer?" in (s.get("text") or "")
                 for s in _SENT),
         )
         _SENT.clear()
         await _feed(_cq(31, "ofrezco:sexo:hombre"))
         check(
             "despachador: botón sexo avanza a escolaridad",
-            any(s["m"] == "edit" and "3 de 8" in (s.get("text") or "")
+            any(s["m"] == "edit" and "🎓 ¿Último estudio terminado?" in (s.get("text") or "")
                 for s in _SENT),
         )
         _SENT.clear()
         await _feed(_cq(32, f"ofrezco:back:{H.REC_SEXO}"))
         check(
             "despachador: botón Volver del filtrado regresa a sexo",
-            any(s["m"] == "edit" and "2 de 8" in (s.get("text") or "")
+            any(s["m"] == "edit" and "👥 ¿Es hombre o mujer?" in (s.get("text") or "")
                 for s in _SENT),
         )
         _SENT.clear()
@@ -1742,11 +1742,8 @@ async def main():
     state = await H.ofrezco_turno(upd, ctx)
     upd, m = msg_update(_u444, "Félix U. Gómez, Monterrey")
     state = await H.ofrezco_colonia(upd, ctx)
-    check("ofrezco colonia -> ruta", state == H.REC_RUTA)
-    upd, m = query_update(_u444, "ofrezco:ruta:si")
-    state = await H.ofrezco_ruta(upd, ctx)
-    upd, m = query_update(_u444, "ofrezco:rest:ninguna")
-    state = await H.ofrezco_restricciones(upd, ctx)
+    check("dinámico: colonia con 1 opción -> resultado sin preguntar ruta",
+          state == -1)
     _todo = " ".join(m.replies + m.edits)
     check("ofrezco fijo primaria recomienda Lenovo", "Lenovo" in _todo)
     check("ofrezco tarjeta completa sueldo y prestaciones",
@@ -1850,10 +1847,8 @@ async def main():
     check("ofrezco turno -> colonia con zonas", state == H.REC_COLONIA)
     upd, m = query_update(_u444, "ofrezco:colonia:Apodaca")
     state = await H.ofrezco_colonia(upd, ctx)
-    upd, m = query_update(_u444, "ofrezco:ruta:si")
-    await H.ofrezco_ruta(upd, ctx)
-    upd, m = query_update(_u444, "ofrezco:rest:ninguna")
-    state = await H.ofrezco_restricciones(upd, ctx)
+    check("dinámico: zona botón con 1 opción termina en resultado",
+          state == -1)
     check("ofrezco zona botón recomienda Lenovo",
           any("Lenovo" in r for r in m.replies + m.edits))
 
@@ -1898,9 +1893,9 @@ async def main():
         upd, m = query_update(_u444, _data)
         await _fn(upd, ctx)
     upd, m = msg_update(_u444, "Villas de Carrizalejo, Ciénega")
-    await H.ofrezco_colonia(upd, ctx)
-    upd, m = query_update(_u444, "ofrezco:ruta:si")
-    await H.ofrezco_ruta(upd, ctx)
+    state = await H.ofrezco_colonia(upd, ctx)
+    check("dinámico: ruta se salta si todas tienen ruta en su zona",
+          state == H.REC_RESTRICCIONES)
     upd, m = query_update(_u444, "ofrezco:rest:ninguna")
     await H.ofrezco_restricciones(upd, ctx)
     _todo = " ".join(m.replies + m.edits)
@@ -1941,8 +1936,126 @@ async def main():
     check("ayuda trae guía para nuevos",
           "¿Eres nuevo/a?" in H.AYUDA_TEXT and "Qué NO prometer" in H.AYUDA_TEXT
           and "Checklist antes de la cita" in H.AYUDA_TEXT)
-    check("resultado filtro trae qué decir y checklist",
-          "Qué decirle al candidato" in _todo and "Checklist antes de la cita" in _todo)
+    check("resultado filtro trae texto sugerido y checklist",
+          "Texto sugerido para tu candidato" in _todo
+          and "Checklist antes de la cita" in _todo)
+
+    # 18. Flujo dinámico + texto sugerido para WhatsApp
+    # Salta sexo si ya no queda empresa solo-hombres (61+).
+    upd, m = msg_update(_u444, "/ofrezco")
+    await H.ofrezco_start(upd, ctx)
+    upd, m = query_update(_u444, "ofrezco:edad:65")
+    state = await H.ofrezco_edad(upd, ctx)
+    check("dinámico: 61+ salta sexo -> escolaridad",
+          state == H.REC_ESCOLARIDAD)
+    # Salta experiencia si Brembo/Panduit ya salieron (sin estudios).
+    upd, m = msg_update(_u444, "/ofrezco")
+    await H.ofrezco_start(upd, ctx)
+    upd, m = msg_update(_u444, "30")
+    await H.ofrezco_edad(upd, ctx)
+    upd, m = query_update(_u444, "ofrezco:sexo:mujer")
+    await H.ofrezco_sexo(upd, ctx)
+    upd, m = query_update(_u444, "ofrezco:esc:0")
+    state = await H.ofrezco_escolaridad(upd, ctx)
+    check("dinámico: sin estudios salta experiencia -> turno",
+          state == H.REC_TURNO)
+    _labels = [b.text for mk in m.markups if mk
+               for row in getattr(mk, "inline_keyboard", []) for b in row]
+    check("dinámico: turno sin fijo ni 12h si no aplican",
+          not any("Fijo de día" in t for t in _labels)
+          and not any("12 horas" in t for t in _labels))
+    # Sin opción al momento, con Volver (59-60 + fijo: nadie queda).
+    upd, m = msg_update(_u444, "/ofrezco")
+    await H.ofrezco_start(upd, ctx)
+    upd, m = query_update(_u444, "ofrezco:edad:60")
+    state = await H.ofrezco_edad(upd, ctx)
+    upd, m = query_update(_u444, "ofrezco:esc:1")
+    state = await H.ofrezco_escolaridad(upd, ctx)
+    check("dinámico: 59-60 primaria salta sexo y experiencia",
+          state == H.REC_TURNO)
+    upd, m = query_update(_u444, "ofrezco:turno:fijo")
+    state = await H.ofrezco_turno(upd, ctx)
+    _todo = " ".join(m.replies + m.edits)
+    check("dinámico: sin opción avisa al momento con Volver",
+          "ninguna de las 9" in _todo and state == H.REC_TURNO)
+    # Botón Ver resultado ya con pocas opciones.
+    upd, m = msg_update(_u444, "/ofrezco")
+    await H.ofrezco_start(upd, ctx)
+    upd, m = msg_update(_u444, "30")
+    await H.ofrezco_edad(upd, ctx)
+    for _data, _fn in [("ofrezco:sexo:hombre", H.ofrezco_sexo),
+                       ("ofrezco:esc:2", H.ofrezco_escolaridad),
+                       ("ofrezco:exp:ensamble", H.ofrezco_experiencia),
+                       ("ofrezco:turno:fijo", H.ofrezco_turno)]:
+        upd, m = query_update(_u444, _data)
+        state = await _fn(upd, ctx)
+    _cbs = [b.callback_data for mk in m.markups if mk
+            for row in getattr(mk, "inline_keyboard", []) for b in row]
+    check("dinámico: botón Ver resultado ya en colonia",
+          state == H.REC_COLONIA and "ofrezco:resultado" in _cbs)
+    upd, m = query_update(_u444, "ofrezco:resultado")
+    state = await H.ofrezco_resultado_callback(upd, ctx)
+    _todo = " ".join(m.replies + m.edits)
+    check("dinámico: Ver resultado ya muestra empresa y texto sugerido",
+          state == -1 and "Texto sugerido para tu candidato" in _todo
+          and "Panduit Planta 2" in _todo)
+    # Ruta: detalle dinámico con/sin ruta en su zona.
+    upd, m = msg_update(_u444, "/ofrezco")
+    await H.ofrezco_start(upd, ctx)
+    upd, m = msg_update(_u444, "30")
+    await H.ofrezco_edad(upd, ctx)
+    for _data, _fn in [("ofrezco:sexo:mujer", H.ofrezco_sexo),
+                       ("ofrezco:esc:2", H.ofrezco_escolaridad),
+                       ("ofrezco:exp:sin", H.ofrezco_experiencia),
+                       ("ofrezco:turno:rotativo", H.ofrezco_turno)]:
+        upd, m = query_update(_u444, _data)
+        await _fn(upd, ctx)
+    upd, m = msg_update(_u444, "Villas de Carrizalejo, Ciénega")
+    state = await H.ofrezco_colonia(upd, ctx)
+    _todo = " ".join(m.replies + m.edits)
+    check("dinámico: ruta muestra con/sin ruta en su zona",
+          state == H.REC_RUTA and "Con ruta en su zona" in _todo
+          and "Sin ruta ahí" in _todo)
+    # Texto sugerido: sin pago al reclutador, DALTILE sin nombre.
+    from texts import texto_sugerido_candidato as _sug
+    from texts import COMPANY_PAGES as _pages
+    check("sugerido: ninguna empresa trae pago al reclutador",
+          all("TU PAGO" not in _sug(c) and "comisión" not in _sug(c).lower()
+              for c in _pages))
+    check("sugerido: DALTILE sin nombre, empresa de cerámica",
+          "DALTILE" not in _sug("DALTILE")
+          and "empresa de cerámica en San Pedro" in _sug("DALTILE"))
+    check("sugerido: Panduit Planta 2 fijo lun-jue",
+          "Planta 2" in _sug("PANDUIT", "Ayudante General Planta 2")
+          and "lunes a jueves" in _sug("PANDUIT", "Ayudante General Planta 2"))
+    # Botón copiar reenvía solo el texto.
+    upd, m = query_update(_u444, "copiar:LENOVO")
+    await H.copiar_callback(upd, ctx)
+    check("copiar: reenvía solo el texto sugerido",
+          m.replies and m.replies[-1] == _sug("LENOVO"))
+    # Tarjeta de empresa trae sección y botón copiar.
+    upd, m = query_update(_u444, "company:LENOVO")
+    await H.vacantes_callback(upd, ctx)
+    _todo = " ".join(m.replies + m.edits)
+    _cbs = [b.callback_data for mk in m.markups if mk
+            for row in getattr(mk, "inline_keyboard", []) for b in row]
+    check("tarjeta: texto sugerido + botón copiar",
+          "Texto sugerido para tu candidato" in _todo
+          and "copiar:LENOVO" in _cbs)
+    # Nuevo vs experimentado: texto corto sin guion para experimentado.
+    _res_nuevo = H._ofrezco_result_text(
+        "LENOVO", [], {"colonia": "Apodaca"}, 0, 1, nuevo=True)
+    _res_exp = H._ofrezco_result_text(
+        "LENOVO", [], {"colonia": "Apodaca"}, 0, 1, nuevo=False)
+    check("nuevo trae checklist, experimentado versión corta",
+          "Checklist antes de la cita" in _res_nuevo
+          and "Checklist antes de la cita" not in _res_exp
+          and "Texto sugerido para tu candidato" in _res_exp)
+    _fichas_prev = H.load_fichas()
+    H.save_fichas([{"telegram_id": 444}] * 3)
+    check("experimentado: 3+ fichas ya no es nuevo",
+          H._es_reclutador_nuevo(444) is False)
+    H.save_fichas(_fichas_prev)
 
     print()
     if FAILURES:
