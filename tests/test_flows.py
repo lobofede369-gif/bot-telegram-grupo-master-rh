@@ -141,7 +141,7 @@ async def main():
     # 2. /start de registrado -> menú
     upd, m = msg_update(user, "/start")
     await H.cmd_start(upd, ctx)
-    check("registrado recibe menú", any("¿Qué necesitas?" in r for r in m.replies))
+    check("registrado recibe menú", any("¿Qué necesitas hoy?" in r for r in m.replies))
 
     # 3. /miid
     upd, m = msg_update(user, "/miid")
@@ -887,7 +887,7 @@ async def main():
     _kb_s = H.reply_keyboard(999)
     check(
         "teclado Santiago trae Resumen extra",
-        _kb_buttons(_kb_s)[-1] == "📄 Resumen" and len(_kb_buttons(_kb_s)) == 7,
+        _kb_buttons(_kb_s)[-1] == "📊 Resumen del día" and len(_kb_buttons(_kb_s)) == 7,
     )
 
     # 12c. /ayuda: texto corto + pie de menú con teclado.
@@ -900,7 +900,7 @@ async def main():
     )
     check(
         "/ayuda termina con pie de menú y teclado",
-        _m.replies[1] == "¿Qué más necesitas?"
+        _m.replies[1] == "😊 ¿Qué más necesitas?"
         and isinstance(_m.markups[1], _RKM),
     )
 
@@ -909,7 +909,7 @@ async def main():
     await H.cmd_avance(_upd, FakeContext(FakeBot()))
     check(
         "/avance termina con pie de menú y teclado",
-        _m.replies[-1] == "¿Qué más necesitas?"
+        _m.replies[-1] == "😊 ¿Qué más necesitas?"
         and isinstance(_m.markups[-1], _RKM),
     )
 
@@ -927,14 +927,14 @@ async def main():
     await H.menu_button_handler(_upd, FakeContext(FakeBot()))
     check(
         "botón 📋 Nueva ficha arranca la ficha",
-        any("1 de 10 · Nombre completo" in r for r in _m.replies),
+        any("1 de 10 · 👤 Nombre completo" in r for r in _m.replies),
     )
     _ctx = FakeContext(FakeBot())
     _upd, _m = msg_update(_u444, "quiero hacer una ficha")
     await H.keyword_router(_upd, _ctx)
     check(
         "palabra 'quiero hacer una ficha' arranca la ficha",
-        any("1 de 10 · Nombre completo" in r for r in _m.replies),
+        any("1 de 10 · 👤 Nombre completo" in r for r in _m.replies),
     )
 
     # 12g. Despachador real: orden de handlers, conversaciones y grupos.
@@ -1050,19 +1050,19 @@ async def main():
         await _feed(_msg(2, "📋 Nueva ficha"))
         check(
             "despachador: botón ficha arranca la ficha",
-            any("1 de 10 · Nombre completo" in t for _, t in _texts()),
+            any("1 de 10 · 👤 Nombre completo" in t for _, t in _texts()),
         )
         _SENT.clear()
         await _feed(_msg(3, "Ana María López"))
         check(
             "despachador: nombre a mitad de ficha se registra (no se secuestra)",
-            any("2 de 10 · Edad" in t for _, t in _texts()),
+            any("2 de 10 · 🎂 Edad" in t for _, t in _texts()),
         )
         _SENT.clear()
         await _feed(_msg(4, "📋 Nueva ficha"))
         check(
             "despachador: botón a mitad de ficha reinicia el flujo",
-            any("Seguimos donde ibas" in t or "1 de 10 · Nombre completo" in t
+            any("Seguimos donde ibas" in t or "1 de 10 · 👤 Nombre completo" in t
                 for _, t in _texts()),
         )
         _SENT.clear()
@@ -1077,13 +1077,13 @@ async def main():
         check(
             "despachador: /cancelar cierra de verdad + pie de menú",
             any("Cancelado" in t for _, t in _texts())
-            and any(t == "¿Qué más necesitas?" for _, t in _texts()),
+            and any(t == "😊 ¿Qué más necesitas?" for _, t in _texts()),
         )
         _SENT.clear()
         await _feed(_msg(7, "quiero hacer una ficha"))
         check(
             "despachador: palabra clave sin conversación arranca la ficha",
-            any("1 de 10 · Nombre completo" in t for _, t in _texts()),
+            any("1 de 10 · 👤 Nombre completo" in t for _, t in _texts()),
         )
         # Ficha CEDIS completa hasta el envío.
         for _i, _t in [(8, "Ana María López"), (9, "20"), (10, "8112345678"),
@@ -1093,13 +1093,13 @@ async def main():
         await _feed(_cq(12, "ficha:empresa:CEDIS"))
         check(
             "despachador: empresa CEDIS pide puesto",
-            any("6 de 10 · ¿Qué puesto?" in t for _, t in _texts()),
+            any("6 de 10 · 💼 ¿Qué puesto?" in t for _, t in _texts()),
         )
         _SENT.clear()
         await _feed(_cq(13, "ficha:puesto:Picker"))
         check(
             "despachador: puesto pide fecha",
-            any("7 de 10 · ¿Qué fecha" in t for _, t in _texts()),
+            any("7 de 10 · 📅 ¿Qué fecha" in t for _, t in _texts()),
         )
         _SENT.clear()
         await _feed(_msg(14, "05/12"))
@@ -1111,7 +1111,7 @@ async def main():
         await _feed(_cq(15, "ficha:punto:confirm"))
         check(
             "despachador: punto confirmado pide líder",
-            any("10 de 10 · ¿Quién es el líder" in t for _, t in _texts()),
+            any("10 de 10 · 👑 ¿Quién es el líder" in t for _, t in _texts()),
         )
         _SENT.clear()
         await _feed(_msg(16, "Nidia"))
@@ -1129,7 +1129,7 @@ async def main():
         )
         check(
             "despachador: tras enviar la ficha hay pie de menú con teclado",
-            any(t == "¿Qué más necesitas?" for _, t in _texts())
+            any(t == "😊 ¿Qué más necesitas?" for _, t in _texts())
             and len(_sends_with_kb()) == 1,
         )
         # Preguntas: Q&A sin secuestro.
@@ -1162,7 +1162,7 @@ async def main():
         check(
             "despachador: fin de capacitación con pie de menú y teclado",
             any("Terminaste la capacitación" in t for _, t in _texts())
-            and any(t == "¿Qué más necesitas?" for _, t in _texts())
+            and any(t == "😊 ¿Qué más necesitas?" for _, t in _texts())
             and len(_sends_with_kb()) == 1,
         )
         # Ayuda y avance por botón.
@@ -1171,14 +1171,14 @@ async def main():
         check(
             "despachador: botón ayuda muestra ayuda + pie de menú",
             any("Esto es lo que puedo hacer por ti" in t for _, t in _texts())
-            and any(t == "¿Qué más necesitas?" for _, t in _texts()),
+            and any(t == "😊 ¿Qué más necesitas?" for _, t in _texts()),
         )
         _SENT.clear()
         await _feed(_msg(22, "📊 Mi avance"))
         check(
             "despachador: botón avance muestra avance + pie de menú",
             any("Tu avance" in t for _, t in _texts())
-            and any(t == "¿Qué más necesitas?" for _, t in _texts()),
+            and any(t == "😊 ¿Qué más necesitas?" for _, t in _texts()),
         )
         # Grupos: silencio y sin teclado.
         _SENT.clear()
@@ -1198,7 +1198,7 @@ async def main():
         check(
             "despachador: mención en grupo contesta sin teclado",
             len(_SENT) == 1
-            and "en el grupo solo respondo comandos" in (_SENT[0].get("text") or "")
+            and "En el grupo solo respondo comandos" in (_SENT[0].get("text") or "")
             and _SENT[0].get("rm") is None,
         )
         # Santiago: teclado con Resumen y botón que funciona.
@@ -1207,10 +1207,10 @@ async def main():
         check(
             "despachador: /start de Santiago trae botón Resumen",
             any(isinstance(s.get("rm"), _RKM)
-                and "📄 Resumen" in _kb_buttons(s["rm"]) for s in _SENT),
+                and "📊 Resumen del día" in _kb_buttons(s["rm"]) for s in _SENT),
         )
         _SENT.clear()
-        await _feed(_msg(27, "📄 Resumen", chat_id=999))
+        await _feed(_msg(27, "📊 Resumen del día", chat_id=999))
         check(
             "despachador: botón Resumen de Santiago manda el resumen",
             any("Resumen de hoy" in t for _, t in _texts()),
