@@ -23,7 +23,8 @@ from telegram import Update
 from telegram.ext import Application
 
 import config
-from handlers import build_handlers, maybe_send_ficha_reminders, maybe_send_nightly_resumen
+from handlers import (build_handlers, maybe_send_candidato_reminders,
+                      maybe_send_ficha_reminders, maybe_send_nightly_resumen)
 
 logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
@@ -56,6 +57,10 @@ def make_web_app(ptb_app) -> web.Application:
             await maybe_send_nightly_resumen(ptb_app.bot)
         except Exception:
             logger.warning("Resumen nocturno falló en /health.", exc_info=True)
+        try:
+            await maybe_send_candidato_reminders(ptb_app.bot)
+        except Exception:
+            logger.warning("Recordatorios candidato fallaron en /health.", exc_info=True)
         try:
             await maybe_send_ficha_reminders(ptb_app.bot)
         except Exception:

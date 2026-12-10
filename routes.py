@@ -53,7 +53,7 @@ El bot nunca rechaza a un candidato: si el punto queda lejos, se
 marca para confirmar, nunca se niega. Si no hay dato verificado, se
 deriva a Santiago, nunca se inventa.
 """
-from points import AMBIGUOS, normalizar, suggest_cedis_point, texto_sugerencia
+from points import AMBIGUOS, normalizar, suggest_cedis_point, suggest_lenovo_point, texto_sugerencia
 
 import re
 
@@ -75,11 +75,18 @@ _RUTA_FUERTE = (
 # (NIDEC $48), no una ruta. Solo se trata como ruta si además hay
 # un lugar con dato verificado (ver tiene_dato_ruta).
 _EMPRESAS = {
-    "CEDIS": ("cedis", "human element"),
+    "CEDIS": ("cedis",),
+    "ASPEN": ("aspen",),
+    "BREMBO": ("brembo",),
+    "INDALUM": ("indalum",),
+    "LENOVO": ("lenovo",),
+    "ALCO": ("alco",),
+    "PANDUIT": ("panduit",),
     "NIDEC": ("nidec",),
-    "PCN": ("pcn",),
-    "PIASA": ("piasa", "kronos"),
+    "DALTILE": ("daltile",),
 }
+# Ya no activas: se detectan solo para avisar, no para ofrecer.
+_INACTIVAS = ("pcn", "piasa", "kronos")
 
 # "Soriana" es el nombre de la planta de CEDIS, pero también es parte
 # de nombres de paradas de PCN ("Soriana Sendero"): solo cuenta como
@@ -1028,35 +1035,99 @@ def _texto_ruta_piasa(texto: str) -> str:
     )
 
 
+RUTAS_GENERICAS = {
+    "ASPEN": ("ASPEN tiene 11 rutas diarias Planta 2: Margaritas, Real de Palmas, "
+              "Cañada Blanca, Santa María, Pesquería, Villas Regina, Juárez, "
+              "Metroplex, Cantoral, Valle del Roble y Ciénega. Llegada a planta "
+              "5:45 día / 13:45 tarde / 21:15 noche. Puntos Human Element Ruta 1 "
+              "Cadereyta-Juárez y Ruta 2 Apodaca-Pesquería, oficina Apodaca Centro "
+              "Ignacio Allende 317-D, 7:00-10:00 a.m."),
+    "BREMBO": ("Brembo tiene 7 rutas diarias: Margaritas, Villas del Arco y Jaral, "
+               "Buena Vista-San Miguel, Colinas del Aeropuerto, Sendero, Real de "
+               "Palmas-Zuazua y Zapata-Pilares. Reclutamiento: rutas Jonathan "
+               "Ibarra #1 (Zuazua/Ciénega/Salinas 6:30-7:00) y #2 (Jaral 8:00, "
+               "Villas del Arco 8:10); Escobedo: OXXO Águila Real 6:30, Merco "
+               "Buena Vista 6:32, OXXO Laderas 6:40, Tránsito C4 6:55."),
+    "INDALUM": ("Indalum tiene 9 rutas: Cantoral, Pueblo Nuevo, V. Juárez, Colinas, "
+                "San Roque, San Bernabé, Palmas, Santa Elena y Santa Isabel. "
+                "Llegada 5:45 / 13:45 / 22:15. El candidato se va en transporte "
+                "a la entrevista, parada oficial 10 min antes."),
+    "ALCO": ("ALCO tiene transporte: Real de Palmas, Portal de Alcalá, Vendanova, "
+             "Paseo del Roble-Portal de Salinas, Real del Sol-Ruiseñores y Bella "
+             "Vista-Santa Lucía. Llegadas aprox. 6:45 / 14:45 / 22:45. Puede "
+             "usarlo para entrevista; confirma punto y hora con coordinación."),
+    "PANDUIT": ("Panduit transporte gratis. Planta 3: Villas Regina, Santa Isabel, "
+                "Villas de Alcalá, Pablo Livas, Rómulo Garza, Bosques de San "
+                "Miguel, Santo Domingo, Santa María y Valle de Santa Elena. "
+                "Planta 2: Villas de Alcalá, Villas Regina, Santa Isabel, San "
+                "Javier, Pablo Livas, Fomerrey 11/Rómulo Garza, Real de Palmas, "
+                "Bosques de San Miguel, Colinas del Aeropuerto, Valle de Santa "
+                "Elena, Guadalupe, Santo Domingo, Santa María y Pedro Martínez. "
+                "Entrevista oficina HR Connect 7:00 a.m."),
+    "DALTILE": ("DALTILE NO tiene transporte. El candidato llega por su cuenta; "
+                "citados en el AutoZone y, si llega directo a planta, dice que "
+                "va de parte de Grupo Master."),
+}
+
+_COLONIAS_CONOCIDAS = (
+    "apodaca", "juarez", "zuazua", "pesqueria", "cienega", "salinas",
+    "el carmen", "escobedo", "guadalupe", "san nicolas", "san pedro",
+    "santa catarina", "cantoral", "pueblo nuevo", "real de palmas",
+    "villas del arco", "jaral", "santa elena", "treboles", "metroplex",
+    "mirador de san antonio", "carrizalejo", "ruisenores", "santa isabel",
+    "villas regina", "colinas del aeropuerto", "felix u gomez",
+)
+
+
+def _texto_ruta_lenovo(texto: str) -> str:
+    sug = suggest_lenovo_point(texto)
+    if sug:
+        return ("🚌 Sí, Lenovo tiene recorrido de reclutamiento HUNTER7:\n"
+                + texto_sugerencia(sug)
+                + "\nRuta diaria de planta (ya trabajando): Santo Domingo, "
+                  "Félix U. Gómez, Conquistadores, San Miguel, Diego Díaz, "
+                  "Metroplex, La Fe, Pueblo Nuevo y Ciénega-Ara.")
+    return ("Lenovo tiene 6 recorridos HUNTER7: Juárez 1, Roberto, Juárez 2, "
+            "Zuazua, Pesquería y Cantoral-Pueblo Nuevo. Si ningún recorrido le "
+            "queda, cita directo 6:30 a.m. en agencia HUNTER7, Miguel Hidalgo "
+            "122, Apodaca Centro. Dime la colonia exacta y te confirmo el "
+            "punto; si no la reconozco, se confirma con Santiago.")
+
+
 def texto_ruta(empresa: str, texto: str) -> str:
-    """Respuesta de ruta para una empresa (CEDIS/NIDEC/PCN/PIASA)."""
+    """Respuesta de ruta para una de las 9 empresas activas."""
+    t = normalizar(texto)
+    if any(c in t for c in _INACTIVAS) and empresa not in _EMPRESAS:
+        return "PCN y PIASA ya no son empresas activas. Ofrece una de las 9 de /vacantes."
     if empresa == "CEDIS":
         return _texto_ruta_cedis(texto)
     if empresa == "NIDEC":
         return _texto_ruta_nidec(texto)
-    if empresa == "PCN":
-        return _texto_ruta_pcn(texto)
-    if empresa == "PIASA":
-        return _texto_ruta_piasa(texto)
+    if empresa == "LENOVO":
+        return _texto_ruta_lenovo(texto)
+    if empresa in RUTAS_GENERICAS:
+        base = "🚌 " + RUTAS_GENERICAS[empresa]
+        if empresa == "DALTILE":
+            return base
+        if any(c in t for c in _COLONIAS_CONOCIDAS):
+            return (base + "\nLa parada y hora exactas para esa colonia se "
+                    "confirman con coordinación/Santiago antes de citar: "
+                    "no inventes parada.")
+        return (base + "\nDime la colonia exacta del candidato y se "
+                "confirma parada y hora con Santiago.")
     return TEXTO_SIN_EMPRESA
 
 
 def tiene_dato_ruta(empresa: str, texto: str) -> bool:
-    """True si hay un dato verificado de ruta para ese lugar y empresa
-    (sirve para el disparador suave de la palabra "transporte")."""
     if empresa == "CEDIS":
-        return bool(_match_entries(RUTAS_CEDIS, texto)) or bool(
-            suggest_cedis_point(texto)
-        )
+        return bool(_match_entries(RUTAS_CEDIS, texto)) or bool(suggest_cedis_point(texto))
     if empresa == "NIDEC":
         return bool(_match_entries(RUTAS_NIDEC, texto))
-    if empresa == "PCN":
-        texto_n = normalizar(texto)
-        return bool(_match_entries(RUTAS_PCN, texto)) or any(
-            alias in texto_n for alias, _ in MUNICIPIOS_PCN
-        )
-    if empresa == "PIASA":
-        return bool(_match_entries(RUTAS_PIASA, texto))
+    if empresa == "LENOVO":
+        return bool(suggest_lenovo_point(texto))
+    if empresa in RUTAS_GENERICAS:
+        t = normalizar(texto)
+        return any(c in t for c in _COLONIAS_CONOCIDAS)
     return False
 
 

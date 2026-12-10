@@ -90,19 +90,37 @@ def normalizar_hora(text):
 
 
 def format_ficha(d: dict) -> str:
-    """Ficha en texto plano, mismo formato que las fichas de WhatsApp."""
-    lider = d.get("lider") or "—"
+    """Ficha texto plano según empresa (guía 2026-12-09)."""
+    empresa = d.get("empresa") or ""
+    lider = d.get("lider") or "NIDIA RAMÍREZ"
+    fecha = d.get("fecha", "")
+    reagendo = " (REAGENDO)" if d.get("reagendo") else ""
+    if empresa == "Lenovo":
+        return (
+            f"NOMBRE: {d.get('nombre','')}\nEMPRESA: Lenovo\nAGENCIA: HUNTER7\n"
+            f"VACANTE: {d.get('puesto','Ayudante General')}\nEDAD: {d.get('edad','')}\n"
+            f"TELÉFONO: {d.get('telefono','')}\nCOLONIA: {d.get('colonia','')}\n"
+            f"PUNTO DE RECLUTAMIENTO: {d.get('punto','')}\nHORA: {d.get('hora','')}\n"
+            f"FECHA: {fecha}{reagendo}\nRECLUTADOR: {d.get('reclutador','')}"
+        )
+    if empresa in ("NIDEC", "DALTILE"):
+        return (
+            f"Nombre del Reclutador: {d.get('reclutador','')}\n"
+            f"Empresa para la que citan a sus candidatos: {empresa}\n"
+            f"Número de contacto del candidato: {d.get('telefono','')}\n"
+            f"Nombre: {d.get('nombre','')}\nEdad: {d.get('edad','')}\n"
+            f"Dirección: {d.get('colonia','')}\nRuta: {d.get('punto','')}\n"
+            f"Puesto: {d.get('puesto','')}\n"
+            f"Día y Horario: {fecha}{reagendo} {d.get('hora','')}"
+        )
+    # CEDIS/Brembo/Indalum y ASPEN/Panduit/ALCO adaptado
+    titulo = "CEDIS SORIANA SALINAS" if empresa == "CEDIS Salinas" else empresa.upper()
     return (
-        "📋 FICHA — ENTREVISTA\n"
-        f"Fecha: {d.get('fecha', '')}\n"
-        f"Nombre del candidato: {d.get('nombre', '')}\n"
-        f"Edad: {d.get('edad', '')}\n"
-        f"Teléfono: {d.get('telefono', '')}\n"
-        f"Colonia: {d.get('colonia', '')}\n"
-        f"Punto: {d.get('punto', '')}\n"
-        f"Hora: {d.get('hora', '')}\n"
-        f"Empresa: {d.get('empresa', '')}\n"
-        f"Puesto: {d.get('puesto', '')}\n"
-        f"Reclutador: {d.get('reclutador', '')}\n"
-        f"Líder: {lider}"
+        f"❗️{titulo} ❗️\n✅ENTREVISTA {fecha}{reagendo}\n"
+        f"📌NOMBRE: {d.get('nombre','')}\n📌EDAD: {d.get('edad','')}\n"
+        f"📌TEL: {d.get('telefono','')}\n📌DOMICILIO: {d.get('colonia','')}\n"
+        f"📌PUESTO: {d.get('puesto','')}\n"
+        f"📌RUTA RECLUTAMIENTO: {d.get('punto','')}\n"
+        f"📌Hora: {d.get('hora','')}\n📌RECLUTADOR: {d.get('reclutador','')}\n"
+        f"📌LIDER: {lider}"
     )

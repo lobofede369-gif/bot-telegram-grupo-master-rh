@@ -260,3 +260,111 @@ def texto_sugerencia(sug: dict) -> str:
             "Confírmalo con él; si no puede llegar, pregúntale a Santiago."
         )
     return "\n".join(partes)
+
+# --- Recorridos de reclutamiento Lenovo / HUNTER7 (guía pp.14-15) ---
+# (recorrido, chofer, [(punto, hora salida)])
+RECORRIDOS_LENOVO = [
+    ("Juárez 1", "Alberto", [("Moll de Juárez (Pollo Loco)", "5:00"),
+     ("Vistas del Río (OXXO Brazitas)", "5:10"),
+     ("Prad. de San Juan (OXXO escuela)", "5:20"),
+     ("Urbivilla del Real (OXXO)", "5:35"),
+     ("Santa Isabel (El Dollar)", "5:45"), ("Santa Isabel (Gym Club)", "5:50"),
+     ("Anzures/Puertos (Gym, Polivalente)", "6:00"),
+     ("Valles de Santa María (Mi Tienda, parada de camiones)", "6:15")]),
+    ("Roberto", "Roberto", [("Valle del Roble (Mercadia)", "5:00"),
+     ("Col. Santa Anita (Bodega Aurrera, entrada)", "5:15"),
+     ("Col. Palmanova (entrada, parabús)", "5:20"),
+     ("Monumento (puerta AutoZone)", "5:30"),
+     ("Col. Villas de San José (OXXO Gas)", "5:35"),
+     ("Col. Villas de San Juan (Farmacia Guadalajara)", "5:40"),
+     ("Col. Mirador de San Antonio (Guadalajara)", "5:55")]),
+    ("Juárez 2", "Miguel", [("Soriana San Roque (parabús)", "5:00"),
+     ("Col. Valle Real (Seven)", "5:10"),
+     ("Col. Cemetas (Farmacia Guadalajara)", "5:15"),
+     ("Col. Montekristal (Súper La Silla)", "5:25"),
+     ("Col. San Fco. (Bodega Aurrera)", "5:35"),
+     ("Col. San Fco. (Michoacana)", "5:55"),
+     ("Col. Los Huertos (Bodega Morelianos)", "6:00"),
+     ("Col. Las Lomas (Waldo's)", "6:08"),
+     ("Col. Portal de Juárez (parabús fte. Farmacia Guadalajara)", "6:10")]),
+    ("Zuazua", "Isaí", [("Real del Sol (OXXO)", "5:00"),
+     ("Villas de Alcalá (Seven)", "5:10"), ("Real San Pedro (OXXO)", "5:17"),
+     ("Real de Palmas (GM)", "5:25"), ("Santa Clara (parabús)", "5:35"),
+     ("Misión Sta. Elena (parabús)", "5:42"),
+     ("Valle Sta. Elena (Súper OXXO)", "5:50"),
+     ("Mirador de Apodaca (parabús)", "6:00"),
+     ("Cd. Natura (parabús)", "6:05")]),
+    ("Pesquería", "Héctor", [("Villas Regina (primer OXXO)", "5:00"),
+     ("Sta. Engracia (parabús gasolinera)", "5:10"),
+     ("Colonia El Llano (OXXO)", "5:15"),
+     ("Las Haciendas (frente Depósito El Molino)", "5:25"),
+     ("Privadas del Roble (frente al OXXO)", "5:30"),
+     ("El Pozo (OXXO Universo)", "5:40"),
+     ("Valle Floresta (OXXO entrada)", "5:50"),
+     ("Colinas del Aeropuerto (parabús Merco)", "6:00")]),
+    ("Cantoral-Pueblo Nuevo", "Brayan",
+     [("Cantoral (Seven de la rotonda)", "6:30"),
+      ("Lomas de San Martín (primer o segundo OXXO)", "6:40"),
+      ("Paseo Las Flores (cualquier OXXO)", "6:50"),
+      ("Tréboles (Seven o parabús Soriana)", "7:00"),
+      ("Pueblo Nuevo (Iglesia)", "7:10"),
+      ("Pueblo Nuevo (Carnicería Méndez)", "7:20")]),
+]
+
+_ALIAS_LENOVO = {
+    "mirador de san antonio": "Mirador de San Antonio",
+    "valles de santa maria": "Valles de Santa María",
+    "santa isabel": "Santa Isabel", "valle del roble": "Valle del Roble",
+    "villas regina": "Villas Regina", "villa regina": "Villas Regina",
+    "cantoral": "Cantoral", "pueblo nuevo": "Pueblo Nuevo",
+    "treboles": "Tréboles", "lomas de san martin": "Lomas de San Martín",
+    "paseo las flores": "Paseo Las Flores", "real del sol": "Real del Sol",
+    "villas de alcala": "Villas de Alcalá",
+    "real san pedro": "Real San Pedro", "real de palmas": "Real de Palmas",
+    "santa clara": "Santa Clara", "valle santa elena": "Valle Sta. Elena",
+    "colinas del aeropuerto": "Colinas del Aeropuerto",
+    "portal de juarez": "Portal de Juárez", "san roque": "Soriana San Roque",
+}
+
+
+def _menos_10(hora: str) -> str:
+    h, m = (int(x) for x in hora.split(":"))
+    total = h * 60 + m - 10
+    return f"{total // 60}:{total % 60:02d}"
+
+
+def suggest_lenovo_point(colonia: str) -> dict | None:
+    """Recorrido Lenovo cuyo punto coincide con la colonia, o None."""
+    texto = normalizar(colonia)
+    if not texto:
+        return None
+    # coincidencia directa con nombre de punto (alias más largo primero)
+    for alias in sorted(_ALIAS_LENOVO, key=len, reverse=True):
+        if alias in texto:
+            buscado = _ALIAS_LENOVO[alias]
+            for recorrido, chofer, puntos in RECORRIDOS_LENOVO:
+                for punto, hora in puntos:
+                    if buscado in punto:
+                        return {"punto": f"Recorrido {recorrido} ({chofer}) — {punto}",
+                                "recorrido": recorrido, "salida": hora,
+                                "cita": _menos_10(hora),
+                                "nota_transporte": "Confirmar asistencia 30 min antes; estar 10 min antes; solicitud llena, papelería en copias e INE físico.",
+                                "lejos": False, "distancia_km": None}
+    for recorrido, chofer, puntos in RECORRIDOS_LENOVO:
+        for punto, hora in puntos:
+            nombre = normalizar(punto.split("(")[0].replace("Col.", ""))
+            if nombre and len(nombre) > 5 and nombre in texto:
+                return {"punto": f"Recorrido {recorrido} ({chofer}) — {punto}",
+                        "recorrido": recorrido, "salida": hora,
+                        "cita": _menos_10(hora),
+                        "nota_transporte": "Confirmar asistencia 30 min antes; estar 10 min antes; solicitud llena, papelería en copias e INE físico.",
+                        "lejos": False, "distancia_km": None}
+    return None
+
+
+def suggest_point(empresa_clave: str, colonia: str) -> dict | None:
+    if empresa_clave == "CEDIS":
+        return suggest_cedis_point(colonia)
+    if empresa_clave == "LENOVO":
+        return suggest_lenovo_point(colonia)
+    return None

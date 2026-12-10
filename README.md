@@ -12,14 +12,16 @@ de 2026.
    informar, validar, capturar la ficha, confirmar asistencia, recordar
    por quién va, seguimiento y pago. El bot ENSEÑA los pasos 1-3, nunca
    los hace: no publica ni se une a grupos.
-2. **Muestra una página por empresa** (/vacantes): PCN, NIDEC, CEDIS
-   Salinas y PIASA, con prestaciones, horarios y cómo se paga la nómina.
-   Sin rutas ni puntos de reclutamiento: las rutas se preguntan
-   directamente al bot (punto 3).
+2. **Muestra las 9 empresas por agencia** (/vacantes): Grupo Master RH
+   (NIDEC, DALTILE), Human Element (CEDIS, ASPEN), JS Service (Brembo,
+   Indalum), HUNTER7 (Lenovo, ALCO) y Connect.hr (Panduit), con sueldo,
+   turno, requisitos, prestaciones, cita y pago al reclutador. Botón
+   «¿Qué empresa le ofrezco?» según edad/escolaridad/turno/colonia y
+   ficha automática desde cada empresa. PCN/PIASA ya no son activas.
 3. **Responde dudas** del equipo (vacantes, sueldos, comisiones) con
    Claude Sonnet 5.5 vía FableAI, usando solo la guía oficial y las
    páginas de vacantes. Si un dato no está en la guía, lo dice y no
-   inventa. Las preguntas de rutas de las 4 empresas las contesta el
+   inventa. Las preguntas de rutas de las 9 empresas las contesta el
    bot mismo con los datos verificados del croquis (sin pasar por la
    IA): si no tiene el dato confirmado, dice que se confirma con
    Santiago y nunca inventa una parada, una ruta ni una hora.

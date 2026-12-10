@@ -14,8 +14,7 @@ presenten a su 2.º día de trabajo), y eso el bot no lo sabe — por eso
 el texto siempre dice "estimado" y "si se quedan los 2 días".
 
 Semana de pago: abre el sábado y cierra el viernes (paso 12 de la
-capacitación). La tarifa de PCN depende del nivel de ESA semana y
-aplica a TODOS los de esa empresa y semana.
+capacitación).
 """
 import datetime
 from zoneinfo import ZoneInfo
@@ -33,19 +32,9 @@ _MESES = [
     "agosto", "septiembre", "octubre", "noviembre", "diciembre",
 ]
 
-# --- Pago del reclutador por candidato válido (guía oficial) ---
-# Nombres tal como quedan en la ficha (campo "empresa").
-PAGO_FIJO = {
-    "CEDIS Salinas": 500,
-    "NIDEC": 900,
-    "PIASA": 500,
-}
-
-# PCN: (máximo de candidatos en la semana, pago por candidato).
-# 1-3: $540 · 4: $600 · 5-6: $720 · 7 en adelante: $840.
-# El nivel 7 no dice nada de 8 o más en la guía: se usa la tarifa de 7
-# y el texto aclara que se confirma con Santiago.
-PCN_TIERS = [(3, 540), (4, 600), (6, 720), (7, 840)]
+# --- Pago del reclutador por candidato válido (guía 2026-12-09) ---
+from companies import PAGO_POR_NOMBRE as PAGO_FIJO  # noqa: E402
+PCN_TIERS = []  # PCN ya no es activa
 
 TOTAL_TRAINING_STEPS = 12
 
@@ -77,13 +66,8 @@ FICHA_FIELD_LABELS = {
 
 
 def pcn_tier_rate(count: int) -> int:
-    """Tarifa PCN por candidato según cuántos van en la semana."""
-    if count <= 0:
-        return 0
-    for max_count, rate in PCN_TIERS:
-        if count <= max_count:
-            return rate
-    return PCN_TIERS[-1][1]
+    """PCN ya no es activa: sin tarifa."""
+    return 0
 
 
 def week_start(day: datetime.date) -> datetime.date:
@@ -120,18 +104,7 @@ def estimate_money(fichas: list[dict]) -> dict:
         entry["count"] += 1
         if empresa in PAGO_FIJO:
             entry["amount"] += PAGO_FIJO[empresa]
-        elif empresa == "PCN":
-            pcn_by_week.setdefault(week_start(_ficha_date(ficha)), 0)
-            pcn_by_week[week_start(_ficha_date(ficha))] += 1
     pcn_weeks = []
-    for week in sorted(pcn_by_week):
-        count = pcn_by_week[week]
-        rate = pcn_tier_rate(count)
-        amount = count * rate
-        pcn_weeks.append(
-            {"week": week.isoformat(), "count": count, "rate": rate, "amount": amount}
-        )
-        by_company["PCN"]["amount"] += amount
     total = sum(entry["amount"] for entry in by_company.values())
     return {"total": total, "by_company": by_company, "pcn_weeks": pcn_weeks}
 
@@ -152,12 +125,7 @@ def texto_dinero(fichas: list[dict]) -> str:
     est = estimate_money(fichas)
     lines = [f"Llevas {len(fichas)} ficha(s) enviada(s):"]
     for empresa, entry in est["by_company"].items():
-        if empresa == "PCN":
-            lines.append(
-                f"• {empresa}: {entry['count']} — estimado "
-                f"{_fmt_money(entry['amount'])} (tarifa por nivel de la semana)"
-            )
-        elif empresa in PAGO_FIJO:
+        if empresa in PAGO_FIJO:
             lines.append(
                 f"• {empresa}: {entry['count']} x "
                 f"{_fmt_money(PAGO_FIJO[empresa])} = {_fmt_money(entry['amount'])}"
@@ -350,6 +318,14 @@ def texto_resumen(
                 if f.get("punto"):
                     detalle += f" en {f['punto']}"
                 lines.append(f"  – {detalle}")
+        lines.append("")
+    if hoy:
+        por_empresa: dict[str, int] = {}
+        for f in hoy:
+            por_empresa[f.get("empresa") or "Sin empresa"] = por_empresa.get(f.get("empresa") or "Sin empresa", 0) + 1
+        lines.append("🏭 Fichas de hoy por empresa:")
+        for empresa, n in sorted(por_empresa.items()):
+            lines.append(f"• {empresa}: {n}")
         lines.append("")
     if terminaron or a_medias:
         lines.append("🎓 Capacitación:")
