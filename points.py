@@ -243,8 +243,10 @@ def suggest_cedis_point(colonia: str) -> dict | None:
 def texto_sugerencia(sug: dict) -> str:
     """Texto de la sugerencia: punto + referencia, cita, salida, recorrido,
     y si aplica, nota de ruta diaria cercana y aviso de punto lejano."""
+    rec = sug.get("recorrido")
+    sufijo = f" — Recorrido {rec}" if isinstance(rec, int) else ""
     partes = [
-        f"📍 Punto más cercano: {sug['punto']} — Recorrido {sug['recorrido']}.",
+        f"📍 Punto más cercano: {sug['punto']}{sufijo}.",
         f"Cita: {sug['cita']} a. m. (salida {sug['salida']} a. m.).",
     ]
     if sug.get("nota_transporte"):
@@ -362,9 +364,38 @@ def suggest_lenovo_point(colonia: str) -> dict | None:
     return None
 
 
+# Puntos exactos verificados de otras empresas (guía/rutas del bot).
+# Sin dato exacto -> None: la ficha pide punto confirmado, no inventa.
+_PUNTOS_EXACTOS = {
+    "BREMBO": [
+        (("villas del arco",), "Ruta de reclutamiento #2 — Villas del Arco", "8:10"),
+        (("jaral",), "Ruta de reclutamiento #2 — Jaral", "8:00"),
+        (("aguila real",), "Escobedo — OXXO Águila Real", "6:30"),
+        (("merco buena vista", "buena vista"), "Escobedo — Merco Buena Vista", "6:32"),
+        (("laderas",), "Escobedo — OXXO Laderas Av. Constitución", "6:40"),
+    ],
+    "ASPEN": [
+        (("mirador de san antonio",),
+         "Ruta #1 Human Element — Mirador de San Antonio, OXXO de la rotonda",
+         "6:30"),
+    ],
+}
+
+
+def suggest_exact_point(empresa_clave: str, colonia: str) -> dict | None:
+    texto = normalizar(colonia)
+    for alias, punto, salida in _PUNTOS_EXACTOS.get(empresa_clave, []):
+        if any(a in texto for a in alias):
+            return {"punto": punto, "recorrido": empresa_clave,
+                    "salida": salida, "cita": _menos_10(salida),
+                    "nota_transporte": "Estar 10 minutos antes, papelería completa e INE físico.",
+                    "lejos": False, "distancia_km": None}
+    return None
+
+
 def suggest_point(empresa_clave: str, colonia: str) -> dict | None:
     if empresa_clave == "CEDIS":
         return suggest_cedis_point(colonia)
     if empresa_clave == "LENOVO":
         return suggest_lenovo_point(colonia)
-    return None
+    return suggest_exact_point(empresa_clave, colonia)

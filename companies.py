@@ -112,68 +112,181 @@ CLAVE_POR_NOMBRE.update({"CEDIS": "CEDIS", "Brembo": "BREMBO"})
 
 PAGO_POR_NOMBRE = {v["nombre"]: v["pago"] for v in EMPRESAS.values()}
 
-_ZONAS = [
-    (("juarez", "zuazua", "pesqueria", "cantoral", "pueblo nuevo",
-      "mirador de san antonio", "santa isabel", "valles de santa maria"),
-     {"LENOVO": 3, "ASPEN": 1, "PANDUIT": 1}),
-    (("san pedro", "santa catarina", "garcia", "el obispo", "la fama"),
-     {"DALTILE": 4}),
-    (("san nicolas",), {"INDALUM": 3, "LENOVO": 1}),
-    (("salinas", "cienega", "el carmen", "jaral", "villas del arco",
-      "real de palmas", "carrizalejo", "ruisenores"),
-     {"CEDIS": 2, "ALCO": 2, "ASPEN": 1, "BREMBO": 1, "PANDUIT": 1}),
-    (("apodaca", "pueblo nuevo", "treboles", "santa elena", "metroplex"),
-     {"ASPEN": 2, "LENOVO": 2, "PANDUIT": 1, "NIDEC": 1, "CEDIS": 1}),
-    (("escobedo", "buena vista", "san miguel"), {"BREMBO": 2, "CEDIS": 1}),
-    (("guadalupe", "monterrey", "felix u gomez"), {"LENOVO": 1, "PANDUIT": 1}),
+# --- Datos para el filtrado exacto "¿Qué empresa le ofrezco?" ---
+# examen: sin_examen | vista (solo vista, no médico) | medico_sin_ayuno | ayuno
+# desfasada: semana desfasada / de fondo del trabajador.
+# zonas_ruta: zonas con ruta/recorrido verificado en guía/rutas del bot.
+# DALTILE no tiene transporte: zonas_ruta vacío a propósito.
+_FILTRO = {
+    "CEDIS": dict(examen="medico_sin_ayuno", desfasada=False,
+                  zonas_ruta={"apodaca", "cienega", "salinas", "el_carmen",
+                              "zuazua", "guadalupe", "monterrey", "escobedo"}),
+    "ASPEN": dict(examen="ayuno", desfasada=True,
+                  zonas_ruta={"apodaca", "juarez", "pesqueria", "cienega",
+                              "zuazua", "cadereyta"}),
+    "BREMBO": dict(examen="ayuno", desfasada=True,
+                   zonas_ruta={"escobedo", "apodaca", "zuazua", "cienega",
+                               "salinas", "el_carmen"}),
+    "INDALUM": dict(examen="ayuno", desfasada=False,
+                    zonas_ruta={"san_nicolas", "apodaca", "juarez", "zuazua",
+                                "monterrey"}),
+    "LENOVO": dict(examen="vista", desfasada=True,
+                   zonas_ruta={"apodaca", "juarez", "zuazua", "pesqueria",
+                               "cienega", "monterrey", "guadalupe",
+                               "san_nicolas"}),
+    "ALCO": dict(examen="sin_examen", desfasada=True,
+                 zonas_ruta={"cienega", "zuazua", "salinas"}),
+    "PANDUIT": dict(examen="ayuno", desfasada=True,
+                    zonas_ruta={"apodaca", "juarez", "zuazua", "pesqueria",
+                                "guadalupe", "monterrey", "cienega"}),
+    "NIDEC": dict(examen="ayuno", desfasada=True,
+                  zonas_ruta={"apodaca", "zuazua"}),
+    "DALTILE": dict(examen="ayuno", desfasada=False, zonas_ruta=set()),
+}
+for _clave, _extra in _FILTRO.items():
+    EMPRESAS[_clave].update(_extra)
+
+# Colonia/municipio escrito -> zona canónica (solo lugares verificados).
+_ALIAS_ZONA = [
+    (("villas de carrizalejo", "carrizalejo", "ruisenor", "bella vista",
+      "santa lucia", "real del sol", "cienega"), "cienega"),
+    (("bosques de los nogales", "valle del norte", "pilares", "salinas"),
+     "salinas"),
+    (("villas del arco", "el jaral", "jaral", "el carmen"), "el_carmen"),
+    (("real de palmas", "villas de alcala", "real san pedro", "santa clara",
+      "valle santa elena", "santa elena", "paseo del roble", "zuazua"),
+     "zuazua"),
+    (("pueblo nuevo", "cantoral", "treboles", "metroplex",
+      "lomas de san martin", "paseo las flores", "colinas del aeropuerto",
+      "apodaca"), "apodaca"),
+    (("mirador de san antonio", "santa isabel", "valles de santa maria",
+      "portal de juarez", "san roque", "juarez"), "juarez"),
+    (("villas regina", "villa regina", "pesqueria"), "pesqueria"),
+    (("buena vista", "escobedo"), "escobedo"),
+    (("san nicolas",), "san_nicolas"),
+    (("pablo livas", "guadalupe"), "guadalupe"),
+    (("felix u gomez", "santo domingo", "romulo garza", "monterrey"),
+     "monterrey"),
+    (("san pedro",), "san_pedro"),
+    (("santa catarina",), "santa_catarina"),
+    (("valle del roble", "cadereyta"), "cadereyta"),
 ]
+_NOMBRE_ZONA = {
+    "cienega": "Ciénega", "salinas": "Salinas", "el_carmen": "El Carmen",
+    "zuazua": "Zuazua", "apodaca": "Apodaca", "juarez": "Juárez",
+    "pesqueria": "Pesquería", "escobedo": "Escobedo",
+    "san_nicolas": "San Nicolás", "guadalupe": "Guadalupe",
+    "monterrey": "Monterrey", "san_pedro": "San Pedro",
+    "santa_catarina": "Santa Catarina", "cadereyta": "Cadereyta",
+}
 
 
-def recomendar(edad, escolaridad, turno, colonia):
-    """Devuelve [(clave, [motivos])] ordenado. escolaridad 0-3,
-    turno 'fijo'|'rotativo'|'12h'. Nunca inventa: si nada queda, []."""
+def zona_de_colonia(colonia):
+    """Zona canónica de una colonia/municipio, o None si no se reconoce."""
+    col = normalizar(colonia or "")
+    if not col:
+        return None
+    for palabras, zona in _ALIAS_ZONA:
+        if any(p in col for p in palabras):
+            return zona
+    return None
+
+
+def puesto_sugerido(clave, experiencia=None, turno=None):
+    """Puesto que aplica según el filtro (Panduit P2/P3), o None."""
+    if clave == "PANDUIT":
+        if turno == "fijo" or experiencia == "ensamble":
+            return "Ayudante General Planta 2"
+        return "Ayudante General Planta 3"
+    return None
+
+
+def recomendar(edad, escolaridad, turno, colonia, sexo=None,
+               experiencia=None, requiere_ruta=False, sin_examen=False,
+               sin_desfasada=False):
+    """Filtrado exacto. Devuelve [(clave, [motivos])] ordenado.
+
+    turno: 'fijo'|'rotativo'|'12h'|'cualquiera'
+    sexo: 'hombre'|'mujer'|None
+    experiencia: 'sin'|'fabrica'|'ensamble'|'dc3'|None
+    Si pide ruta y la zona se reconoce, solo empresas con ruta
+    verificada en esa zona. Si la colonia no se reconoce, no se
+    excluye por ruta pero se marca 'por confirmar' (nunca inventar).
+    """
     try:
         edad = int(edad)
     except (TypeError, ValueError):
         edad = None
-    col = normalizar(colonia or "")
+    zona = zona_de_colonia(colonia)
     scores, motivos = {}, {}
     for clave, e in EMPRESAS.items():
         if edad is not None and not (e["edad"][0] <= edad <= e["edad"][1]):
             continue
         if escolaridad is not None and escolaridad < e["escolaridad"]:
             continue
-        if turno == "fijo" and not (e["fijo_dia"] or clave == "PANDUIT"):
+        if sexo == "mujer" and e["sexo"] == "hombres":
+            continue
+        # Experiencia: Brembo exige fábrica; Panduit fijo (Planta 2)
+        # exige 6 meses de ensamble, Planta 3 acepta sin experiencia.
+        if experiencia == "sin" and e["experiencia"]:
+            continue
+        if turno == "fijo":
+            if clave == "PANDUIT":
+                if experiencia != "ensamble":
+                    continue
+            elif not e["fijo_dia"]:
+                continue
+        if sin_examen and e["examen"] not in ("sin_examen", "vista"):
+            continue
+        if sin_desfasada and e["desfasada"]:
+            continue
+        if requiere_ruta and zona and zona not in e["zonas_ruta"]:
             continue
         s, m = 0, []
         if turno == "fijo":
-            s += 3
+            s += 4
             m.append("☀️ turno fijo de día" if e["fijo_dia"]
-                     else "☀️ Planta 2 fijo lun-jue (pide 6 meses ensamble)")
-        if turno == "12h" and clave in ("NIDEC", "INDALUM"):
-            s += 3
+                     else "☀️ Planta 2 fijo lun-jue, descansa vie-dom")
+        elif turno == "rotativo" and not e["fijo_dia"]:
+            s += 2
+            m.append("🔄 turno rotativo")
+        elif turno == "12h" and clave in ("NIDEC", "INDALUM"):
+            s += 4
             m.append("🕛 opción 12 horas")
-        if not e["experiencia"]:
+        if zona and zona in e["zonas_ruta"]:
+            s += 4
+            m.append(f"🚌 ruta verificada en {_NOMBRE_ZONA.get(zona, zona)}")
+        elif requiere_ruta and not zona:
+            m.append("🚌 ruta por confirmar con su colonia exacta")
+        elif zona and clave == "DALTILE":
+            m.append("🚫 sin transporte, llega por su cuenta")
+        if experiencia == "sin" and not e["experiencia"]:
             s += 1
-            m.append("🌱 con o sin experiencia")
+            m.append("🌱 acepta sin experiencia")
+        if experiencia == "ensamble" and clave == "PANDUIT":
+            s += 2
+            m.append("🔌 su ensamble le abre Planta 2")
+        if experiencia == "dc3" and clave in ("BREMBO", "DALTILE"):
+            s += 2
+            m.append("🚜 puesto de montacargas")
+        if sin_examen:
+            s += 2
+            m.append("✅ sin examen médico" if e["examen"] == "sin_examen"
+                     else "👀 solo examen de la vista")
+        if sin_desfasada:
+            s += 2
+            m.append("💵 sin semana desfasada")
         if e["sexo"] == "hombres":
             m.append("👨 solo hombres")
         scores[clave], motivos[clave] = s, m
-    for palabras, bonus in _ZONAS:
-        if any(p in col for p in palabras):
-            for clave, b in bonus.items():
-                if clave in scores:
-                    scores[clave] += b
-                    motivos[clave].append("🚌 ruta/recorrido por su zona")
-            break
-    orden = sorted(scores, key=lambda c: -scores[c])
-    return [(c, motivos[c]) for c in orden[:4]]
+    orden = sorted(scores, key=lambda c: (-scores[c], -EMPRESAS[c]["pago"]))
+    return [(c, motivos[c]) for c in orden]
 
 
-def texto_recomendacion(edad, escolaridad, turno, colonia):
-    recs = recomendar(edad, escolaridad, turno, colonia)
+def texto_recomendacion(edad, escolaridad, turno, colonia, **filtros):
+    recs = recomendar(edad, escolaridad, turno, colonia, **filtros)
     if not recs:
-        return ("😕 Con esos datos ninguna de las 9 le queda segura.\n"
+        return ("😕 Con esos datos ninguna de las 9 le queda exacta.\n"
                 "No fuerces la cita: guarda sus datos y confirma con Santiago 🙏")
     lineas = ["✨ ¡Estas empresas le quedan! En orden:"]
     for clave, motivos in recs:

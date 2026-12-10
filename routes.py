@@ -1063,7 +1063,8 @@ RUTAS_GENERICAS = {
                 "Javier, Pablo Livas, Fomerrey 11/Rómulo Garza, Real de Palmas, "
                 "Bosques de San Miguel, Colinas del Aeropuerto, Valle de Santa "
                 "Elena, Guadalupe, Santo Domingo, Santa María y Pedro Martínez. "
-                "Entrevista oficina HR Connect 7:00 a.m."),
+                "En Ciénega tiene parada Plaza Carrizalejo (hora exacta se "
+                "confirma con coordinación). Entrevista oficina HR Connect 7:00 a.m."),
     "DALTILE": ("DALTILE NO tiene transporte. El candidato llega por su cuenta; "
                 "citados en el AutoZone y, si llega directo a planta, dice que "
                 "va de parte de Grupo Master."),

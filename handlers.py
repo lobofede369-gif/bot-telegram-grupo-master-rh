@@ -39,7 +39,8 @@ from memory import (
     texto_resumen,
 )
 from companies import (AGENCIAS, CLAVE_POR_NOMBRE, EMPRESAS, EMOJI_AGENCIA,
-                       EMOJI_EMPRESA, texto_recomendacion)
+                       EMOJI_EMPRESA, puesto_sugerido, recomendar,
+                       texto_recomendacion, zona_de_colonia)
 from points import normalizar, suggest_cedis_point, suggest_point, texto_sugerencia
 from store import (
     clear_draft,
@@ -55,6 +56,7 @@ from store import (
 from texts import (
     BOT_DISPLAY_NAME,
     COMPANY_PAGES,
+    PAPELERIA_GENERAL,
     NOT_REGISTERED_TEXT,
     TRAINING_STEPS,
     main_menu_text,
@@ -87,7 +89,8 @@ from validation import (
     FICHA_HORA_MANUAL,
     FICHA_CORREGIR,
 ) = range(4, 17)
-(REC_EDAD, REC_ESCOLARIDAD, REC_TURNO, REC_COLONIA) = range(17, 21)
+(REC_EDAD, REC_SEXO, REC_ESCOLARIDAD, REC_EXPERIENCIA, REC_TURNO,
+ REC_COLONIA, REC_RUTA, REC_RESTRICCIONES) = range(17, 25)
 
 QA_COOLDOWN_SECONDS = 5
 
@@ -222,7 +225,7 @@ AYUDA_TEXT = (
     "¡Claro! 😊 Esto es lo que puedo hacer por ti:\n"
     "• 🏭 Vacantes — las 9 empresas por agencia, con sueldo y tu pago\n"
     "• 📋 Nueva ficha — te pido los datos uno por uno y se la mando a Santiago\n"
-    "• 🤔 ¿Qué empresa le ofrezco? — 4 preguntas rápidas y te recomiendo\n"
+    "• 🤔 ¿Qué empresa le ofrezco? — preguntas rápidas con botones y te filtro la empresa exacta\n"
     "• 📊 Mi avance — tus fichas y cuánto llevas ganado\n"
     "• 🎓 Capacitación — la inducción en 12 pasos, a tu ritmo\n"
     "• ❓ Ayuda — este mensaje\n\n"
@@ -442,7 +445,7 @@ def agency_keyboard(agencia: str) -> InlineKeyboardMarkup:
 def company_back_keyboard(clave: str | None = None) -> InlineKeyboardMarkup:
     rows = []
     if clave:
-        rows.append([InlineKeyboardButton("📋 Hacer ficha de esta empresa",
+        rows.append([InlineKeyboardButton("📅 Agendar ficha de esta empresa",
                                           callback_data=f"fichaauto:{clave}")])
         agencia = EMPRESAS.get(clave, {}).get("agencia")
         if agencia:
@@ -1368,21 +1371,44 @@ async def ficha_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
         if preset not in EMPRESAS:
             preset = None
     draft = load_draft(update.effective_user.id)
+    # Agendar ficha desde el filtro: precarga edad/colonia exactas y
+    # puesto que aplica (Panduit Planta 2/3). Un borrador de OTRA
+    # empresa no debe secuestrar la cita que se acaba de agendar.
+    _res = context.user_data.get("ofrezco_result") or {}
+    _filtros = _res.get("filtros") or {}
+    _precarga = {}
+    if preset and preset in (_res.get("claves") or []):
+        if _filtros.get("edad_exacta"):
+            _precarga["edad"] = str(_filtros["edad_exacta"])
+        if _filtros.get("colonia_exacta"):
+            _precarga["colonia"] = _filtros["colonia_exacta"]
+        _puesto = puesto_sugerido(preset, _filtros.get("experiencia"),
+                                  _filtros.get("turno"))
+        if _puesto:
+            _precarga["puesto"] = _puesto
+        if draft and CLAVE_POR_NOMBRE.get(draft.get("empresa") or "") != preset:
+            draft = None
     context.user_data.pop("ficha_manual_punto", None)
     context.user_data.pop("ficha_sugerencia", None)
     context.user_data.pop("ficha_editing", None)
     if draft:
         # Retoma el borrador: nunca se vuelve a pedir un dato ya dado.
         context.user_data["ficha"] = {
+            **_precarga,
             **draft,
             "reclutador": recruiter_name(update.effective_user.id),
         }
+        if preset:
+            context.user_data["ficha"]["empresa"] = EMPRESAS[preset]["nombre"]
+            for _k, _v in _precarga.items():
+                context.user_data["ficha"].setdefault(_k, _v)
         return await _resume_ficha(msg, update, context)
     context.user_data["ficha"] = {
         "reclutador": recruiter_name(update.effective_user.id)
     }
     if preset:
         context.user_data["ficha"]["empresa"] = EMPRESAS[preset]["nombre"]
+        context.user_data["ficha"].update(_precarga)
         _save_ficha_draft(update, context)
     await msg.reply_text(
         "📋 ¡Vamos a armar la ficha de tu candidato"
@@ -1406,6 +1432,8 @@ async def ficha_nombre(update: Update, context: ContextTypes.DEFAULT_TYPE) -> in
     done = await _finish_edit(update.message, update, context)
     if done is not None:
         return done
+    if context.user_data["ficha"].get("edad"):
+        return await _prompt_ficha_step(update.message, context, FICHA_TELEFONO)
     return await _prompt_ficha_step(update.message, context, FICHA_EDAD)
 
 
@@ -1437,6 +1465,11 @@ async def ficha_telefono(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     done = await _finish_edit(update.message, update, context)
     if done is not None:
         return done
+    if context.user_data["ficha"].get("colonia"):
+        if context.user_data["ficha"].get("empresa") and context.user_data["ficha"].get("puesto"):
+            return await _prompt_ficha_step(update.message, context, FICHA_FECHA)
+        if context.user_data["ficha"].get("empresa"):
+            return await _prompt_ficha_step(update.message, context, FICHA_PUESTO)
     return await _prompt_ficha_step(update.message, context, FICHA_COLONIA)
 
 
@@ -1458,6 +1491,8 @@ async def ficha_colonia(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
             "✅ Colonia corregida. Revisemos el punto de la cita 👇")
         return await _pedir_punto_y_hora(update.message, context)
     empresa = context.user_data["ficha"].get("empresa")
+    if empresa and context.user_data["ficha"].get("puesto"):
+        return await _prompt_ficha_step(update.message, context, FICHA_FECHA)
     if empresa:
         return await _prompt_ficha_step(update.message, context, FICHA_PUESTO)
     return await _prompt_ficha_step(update.message, context, FICHA_EMPRESA)
@@ -1797,7 +1832,10 @@ async def _enviar_ficha(query, update, context, ficha) -> None:
 
 
 # ---------------------------------------------------------------------------
-# ¿Qué empresa le ofrezco? (edad, escolaridad, turno, colonia)
+# ¿Qué empresa le ofrezco? Filtrado exacto con botones:
+# edad, sexo, escolaridad, experiencia, turno, zona/colonia, ruta y
+# restricciones (examen / semana desfasada). Muestra la tarjeta
+# completa de la empresa y botón Agendar ficha.
 # ---------------------------------------------------------------------------
 # Rangos de edad con botón: el valor es el tope del rango, para nunca
 # recomendar una empresa que ya no acepta esa edad.
@@ -1807,13 +1845,14 @@ _OFREZCO_EDADES = [
 ]
 _OFREZCO_ZONAS = [
     ("📍 Apodaca", "Apodaca"), ("📍 Juárez", "Juárez"),
-    ("📍 Zuazua", "Zuazua"),
-    ("📍 Ciénega / Salinas / El Carmen", "Salinas Ciénega El Carmen"),
-    ("📍 Pesquería", "Pesquería"), ("📍 San Nicolás", "San Nicolás"),
-    ("📍 Escobedo", "Escobedo"),
-    ("📍 Guadalupe / Monterrey", "Guadalupe Monterrey"),
-    ("📍 San Pedro / Santa Catarina", "San Pedro Santa Catarina"),
+    ("📍 Zuazua", "Zuazua"), ("📍 Ciénega de Flores", "Ciénega"),
+    ("📍 Salinas / El Carmen", "Salinas"),
+    ("📍 Pesquería", "Pesquería"), ("📍 Escobedo", "Escobedo"),
+    ("📍 San Nicolás", "San Nicolás"),
+    ("📍 Guadalupe / Monterrey", "Guadalupe"),
+    ("📍 San Pedro / Santa Catarina", "San Pedro"),
 ]
+_OFREZCO_TOTAL = 8
 
 
 def _ofrezco_back_row(state: int) -> list:
@@ -1822,7 +1861,7 @@ def _ofrezco_back_row(state: int) -> list:
 
 
 async def _ofrezco_prompt(msg, state: int, edit: bool = False) -> int:
-    """Pregunta del recomendador con botones (y Volver desde la 2)."""
+    """Pregunta del filtrado con botones (y Volver desde la 2)."""
     send = msg.edit_message_text if edit else msg.reply_text
     if state == REC_EDAD:
         rows = [
@@ -1831,38 +1870,82 @@ async def _ofrezco_prompt(msg, state: int, edit: bool = False) -> int:
             for i in range(0, len(_OFREZCO_EDADES), 2)
         ]
         await send(
-            "1 de 4 · 🎂 ¿Qué edad tiene? Toca una opción 👇\n"
+            f"1 de {_OFREZCO_TOTAL} · 🎂 ¿Qué edad tiene? Toca una opción 👇\n"
             "O escribe la edad exacta, ejemplo: 34",
             reply_markup=InlineKeyboardMarkup(rows))
         return REC_EDAD
+    if state == REC_SEXO:
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("👨 Hombre", callback_data="ofrezco:sexo:hombre"),
+             InlineKeyboardButton("👩 Mujer", callback_data="ofrezco:sexo:mujer")],
+            _ofrezco_back_row(REC_EDAD),
+        ])
+        await send(f"2 de {_OFREZCO_TOTAL} · 👥 ¿Es hombre o mujer? 👇",
+                   reply_markup=kb)
+        return REC_SEXO
     if state == REC_ESCOLARIDAD:
         kb = InlineKeyboardMarkup([
             [InlineKeyboardButton("🎒 Primaria", callback_data="ofrezco:esc:1"),
              InlineKeyboardButton("📚 Secundaria", callback_data="ofrezco:esc:2")],
             [InlineKeyboardButton("🛠️ Preparatoria técnica", callback_data="ofrezco:esc:3"),
              InlineKeyboardButton("📄 Sin estudios/comprobante", callback_data="ofrezco:esc:0")],
-            _ofrezco_back_row(REC_EDAD),
+            _ofrezco_back_row(REC_SEXO),
         ])
-        await send("2 de 4 · 🎓 ¿Último estudio terminado? Toca uno 👇",
+        await send(f"3 de {_OFREZCO_TOTAL} · 🎓 ¿Último estudio terminado? Toca uno 👇",
                    reply_markup=kb)
         return REC_ESCOLARIDAD
+    if state == REC_EXPERIENCIA:
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("🌱 Sin experiencia", callback_data="ofrezco:exp:sin")],
+            [InlineKeyboardButton("🏭 Experiencia en fábrica", callback_data="ofrezco:exp:fabrica")],
+            [InlineKeyboardButton("🔌 Ensamble 6+ meses", callback_data="ofrezco:exp:ensamble")],
+            [InlineKeyboardButton("🚜 Montacargas con DC3", callback_data="ofrezco:exp:dc3")],
+            _ofrezco_back_row(REC_ESCOLARIDAD),
+        ])
+        await send(f"4 de {_OFREZCO_TOTAL} · 💼 ¿Qué experiencia tiene? 👇",
+                   reply_markup=kb)
+        return REC_EXPERIENCIA
     if state == REC_TURNO:
         kb = InlineKeyboardMarkup([
             [InlineKeyboardButton("☀️ Fijo de día", callback_data="ofrezco:turno:fijo")],
             [InlineKeyboardButton("🔄 Puede rotar", callback_data="ofrezco:turno:rotativo")],
             [InlineKeyboardButton("🕛 Acepta 12 horas", callback_data="ofrezco:turno:12h")],
-            _ofrezco_back_row(REC_ESCOLARIDAD),
+            [InlineKeyboardButton("🤷 Cualquiera", callback_data="ofrezco:turno:cualquiera")],
+            _ofrezco_back_row(REC_EXPERIENCIA),
         ])
-        await send("3 de 4 · 🕐 ¿Qué turno puede? Toca uno 👇", reply_markup=kb)
+        await send(f"5 de {_OFREZCO_TOTAL} · 🕐 ¿Qué turno pide? Toca uno 👇",
+                   reply_markup=kb)
         return REC_TURNO
-    rows = [[InlineKeyboardButton(label, callback_data=f"ofrezco:colonia:{valor}")]
-            for label, valor in _OFREZCO_ZONAS]
-    rows.append(_ofrezco_back_row(REC_TURNO))
-    await send(
-        "4 de 4 · 📍 ¿Por dónde vive? Toca su zona 👇\n"
-        "O escribe su colonia y municipio, ejemplo: Pueblo Nuevo, Apodaca",
-        reply_markup=InlineKeyboardMarkup(rows))
-    return REC_COLONIA
+    if state == REC_COLONIA:
+        rows = [[InlineKeyboardButton(label, callback_data=f"ofrezco:colonia:{valor}")]
+                for label, valor in _OFREZCO_ZONAS]
+        rows.append(_ofrezco_back_row(REC_TURNO))
+        await send(
+            f"6 de {_OFREZCO_TOTAL} · 📍 ¿Por dónde vive? Toca su zona 👇\n"
+            "O escribe su colonia y municipio, ejemplo: Villas de Carrizalejo, Ciénega",
+            reply_markup=InlineKeyboardMarkup(rows))
+        return REC_COLONIA
+    if state == REC_RUTA:
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("🚌 Sí, necesita ruta de la empresa",
+                                  callback_data="ofrezco:ruta:si")],
+            [InlineKeyboardButton("🚗 No, tiene cómo llegar",
+                                  callback_data="ofrezco:ruta:no")],
+            _ofrezco_back_row(REC_COLONIA),
+        ])
+        await send(f"7 de {_OFREZCO_TOTAL} · 🚌 ¿Necesita transporte de la empresa? 👇",
+                   reply_markup=kb)
+        return REC_RUTA
+    kb = InlineKeyboardMarkup([
+        [InlineKeyboardButton("✅ Sin examen médico", callback_data="ofrezco:rest:examen")],
+        [InlineKeyboardButton("💵 Sin semana desfasada", callback_data="ofrezco:rest:desfasada")],
+        [InlineKeyboardButton("🚫 Sin examen ni desfasada", callback_data="ofrezco:rest:ambas")],
+        [InlineKeyboardButton("😊 Sin problema con eso", callback_data="ofrezco:rest:ninguna")],
+        _ofrezco_back_row(REC_RUTA),
+    ])
+    await send(f"8 de {_OFREZCO_TOTAL} · ⚠️ ¿Algo que NO acepte? 👇",
+               reply_markup=kb)
+    return REC_RESTRICCIONES
 
 
 async def ofrezco_start(update, context) -> int:
@@ -1873,8 +1956,10 @@ async def ofrezco_start(update, context) -> int:
         await msg.reply_text(NOT_REGISTERED_TEXT)
         return ConversationHandler.END
     context.user_data["ofrezco"] = {}
+    context.user_data.pop("ofrezco_result", None)
     await msg.reply_text(
-        "🤔 ¡Te digo qué empresa le queda! Son 4 preguntas rápidas ✨")
+        "🤔 ¡Te filtro la empresa exacta para tu candidato! ✨\n"
+        "Son preguntas rápidas con botones, como: turno fijo con ruta en Ciénega 👇")
     return await _ofrezco_prompt(msg, REC_EDAD)
 
 
@@ -1884,30 +1969,43 @@ async def ofrezco_edad(update, context) -> int:
         await query.answer()
         context.user_data.setdefault("ofrezco", {})["edad"] = int(
             query.data.split(":")[2])
-        return await _ofrezco_prompt(query.message, REC_ESCOLARIDAD, edit=True)
+        context.user_data["ofrezco"].pop("edad_exacta", None)
+        return await _ofrezco_prompt(query.message, REC_SEXO, edit=True)
     text = (update.message.text or "").strip()
     if not valid_edad(text):
         await update.message.reply_text(
             "🙂 La edad va solo con número, entre 18 y 70.\nEjemplo: 34")
         return await _ofrezco_prompt(update.message, REC_EDAD)
-    context.user_data.setdefault("ofrezco", {})["edad"] = int(
-        "".join(c for c in text if c.isdigit()))
-    return await _ofrezco_prompt(update.message, REC_ESCOLARIDAD)
+    edad = int("".join(c for c in text if c.isdigit()))
+    d = context.user_data.setdefault("ofrezco", {})
+    d["edad"] = edad
+    d["edad_exacta"] = edad
+    return await _ofrezco_prompt(update.message, REC_SEXO)
+
+
+async def _ofrezco_boton(update, context, campo, siguiente, convertir=str):
+    query = update.callback_query
+    await query.answer()
+    context.user_data.setdefault("ofrezco", {})[campo] = convertir(
+        query.data.split(":", 2)[2])
+    return await _ofrezco_prompt(query.message, siguiente, edit=True)
+
+
+async def ofrezco_sexo(update, context) -> int:
+    return await _ofrezco_boton(update, context, "sexo", REC_ESCOLARIDAD)
 
 
 async def ofrezco_escolaridad(update, context) -> int:
-    query = update.callback_query
-    await query.answer()
-    context.user_data.setdefault("ofrezco", {})["escolaridad"] = int(
-        query.data.split(":")[2])
-    return await _ofrezco_prompt(query.message, REC_TURNO, edit=True)
+    return await _ofrezco_boton(update, context, "escolaridad",
+                                REC_EXPERIENCIA, int)
+
+
+async def ofrezco_experiencia(update, context) -> int:
+    return await _ofrezco_boton(update, context, "experiencia", REC_TURNO)
 
 
 async def ofrezco_turno(update, context) -> int:
-    query = update.callback_query
-    await query.answer()
-    context.user_data.setdefault("ofrezco", {})["turno"] = query.data.split(":")[2]
-    return await _ofrezco_prompt(query.message, REC_COLONIA, edit=True)
+    return await _ofrezco_boton(update, context, "turno", REC_COLONIA)
 
 
 async def ofrezco_back_callback(update, context) -> int:
@@ -1926,27 +2024,152 @@ async def ofrezco_colonia(update, context) -> int:
         await query.answer()
         colonia = query.data.split(":", 2)[2]
         msg = query.message
-    else:
-        colonia = (update.message.text or "").strip()
-        msg = update.message
-        if len(colonia) < 3:
-            await msg.reply_text(
-                "🙂 Me falta su colonia.\nEjemplo: Pueblo Nuevo, Apodaca")
-            return await _ofrezco_prompt(msg, REC_COLONIA)
-    d = context.user_data.pop("ofrezco", {})
-    from companies import recomendar
-    recs = recomendar(d.get("edad"), d.get("escolaridad"), d.get("turno"), colonia)
-    texto = texto_recomendacion(d.get("edad"), d.get("escolaridad"), d.get("turno"), colonia)
+        d = context.user_data.setdefault("ofrezco", {})
+        d["colonia"] = colonia
+        d.pop("colonia_exacta", None)
+        return await _ofrezco_prompt(msg, REC_RUTA, edit=True)
+    colonia = (update.message.text or "").strip()
+    if len(colonia) < 3:
+        await update.message.reply_text(
+            "🙂 Me falta su colonia.\nEjemplo: Villas de Carrizalejo, Ciénega")
+        return await _ofrezco_prompt(update.message, REC_COLONIA)
+    d = context.user_data.setdefault("ofrezco", {})
+    d["colonia"] = colonia
+    d["colonia_exacta"] = colonia
+    return await _ofrezco_prompt(update.message, REC_RUTA)
+
+
+async def ofrezco_ruta(update, context) -> int:
+    query = update.callback_query
+    await query.answer()
+    context.user_data.setdefault("ofrezco", {})["requiere_ruta"] = (
+        query.data.split(":")[2] == "si")
+    return await _ofrezco_prompt(query.message, REC_RESTRICCIONES, edit=True)
+
+
+def _ruta_resultado(clave: str, colonia: str) -> str:
+    """Ruta/punto más cercano verificado para su zona, sin inventar."""
+    sug = suggest_point(clave, colonia or "")
+    if sug:
+        return texto_sugerencia(sug)
+    if clave == "LENOVO" and zona_de_colonia(colonia) == "cienega":
+        return ("🚌 Ruta diaria de planta Ciénega-Ara. Recorrido de "
+                "reclutamiento en la zona: Zuazua (Isaí) — Real del Sol "
+                "(OXXO), salida 5:00 a. m., cita 4:50 a. m. Confirma si le "
+                "queda; si no, cita directo 6:30 a. m. en agencia HUNTER7, "
+                "Miguel Hidalgo 122, Apodaca Centro.")
+    return routes.texto_ruta(clave, colonia or "")
+
+
+def _ofrezco_result_text(clave, motivos, filtros, idx, total) -> str:
+    page = COMPANY_PAGES[clave]
+    colonia = filtros.get("colonia") or ""
+    lineas = [
+        f"✨ ¡Sí hay opción! ({idx + 1} de {total})",
+        "✅ Le queda por: " + ("; ".join(motivos) if motivos else "cumple el filtro"),
+        "",
+        page["title"],
+        page["text"],
+        "",
+        PAPELERIA_GENERAL,
+        "",
+        "🚌 Ruta y punto para su zona:",
+        _ruta_resultado(clave, colonia),
+        "",
+        "📌 Antes de citar confirma papelería completa y reingreso. "
+        "Si un dato dice «se confirma con coordinación», no lo prometas 🙏",
+    ]
+    return "\n".join(lineas)
+
+
+def _ofrezco_result_keyboard(clave, idx, total) -> InlineKeyboardMarkup:
     rows = [[InlineKeyboardButton(
-        f"📋 Hacer ficha {EMPRESAS[c]['nombre']}", callback_data=f"fichaauto:{c}")]
-        for c, _ in recs[:3]]
+        f"📅 Agendar ficha — {EMPRESAS[clave]['nombre']}",
+        callback_data=f"fichaauto:{clave}")]]
+    if total > 1:
+        rows.append([InlineKeyboardButton(
+            "➡️ Ver otra opción que también le queda",
+            callback_data=f"ofrezco:ver:{(idx + 1) % total}")])
     rows.append([InlineKeyboardButton(
-        "🔁 Otra recomendación", callback_data="menu:ofrezco"),
+        "🔁 Otra búsqueda", callback_data="menu:ofrezco"),
         InlineKeyboardButton("🏭 Vacantes", callback_data="vac:list")])
     rows.append([InlineKeyboardButton(
         "🏠 Menú principal", callback_data="menu:main")])
-    await msg.reply_text(texto, reply_markup=InlineKeyboardMarkup(rows))
-    await send_menu_footer(msg, update.effective_user.id)
+    return InlineKeyboardMarkup(rows)
+
+
+async def _mostrar_ofrezco_resultado(msg, context, idx=0, edit=False):
+    data = context.user_data.get("ofrezco_result") or {}
+    recs = data.get("recs") or []
+    if not recs:
+        return ConversationHandler.END
+    idx %= len(recs)
+    clave, motivos = recs[idx]
+    texto = _ofrezco_result_text(clave, motivos, data.get("filtros") or {},
+                                 idx, len(recs))
+    kb = _ofrezco_result_keyboard(clave, idx, len(recs))
+    if edit:
+        await msg.edit_message_text(texto, reply_markup=kb)
+    else:
+        await msg.reply_text(texto, reply_markup=kb)
+    return ConversationHandler.END
+
+
+async def ofrezco_ver_callback(update, context) -> None:
+    """Ver otra opción del mismo filtrado, sin volver a preguntar."""
+    query = update.callback_query
+    await query.answer()
+    if not is_allowed(update.effective_user.id):
+        await query.message.reply_text(NOT_REGISTERED_TEXT)
+        return
+    try:
+        idx = int(query.data.split(":")[2])
+    except (IndexError, ValueError):
+        idx = 0
+    if not (context.user_data.get("ofrezco_result") or {}).get("recs"):
+        await query.edit_message_text(
+            "🤔 Esa búsqueda ya venció. Toca 🤔 ¿Qué empresa le ofrezco? "
+            "y la hacemos de nuevo, es rapidísimo ✨")
+        return
+    await _mostrar_ofrezco_resultado(query.message, context, idx, edit=True)
+
+
+async def ofrezco_restricciones(update, context) -> int:
+    query = update.callback_query
+    await query.answer()
+    rest = query.data.split(":")[2]
+    d = context.user_data.pop("ofrezco", {})
+    filtros = {
+        **d,
+        "sin_examen": rest in ("examen", "ambas"),
+        "sin_desfasada": rest in ("desfasada", "ambas"),
+    }
+    recs = recomendar(
+        filtros.get("edad"), filtros.get("escolaridad"),
+        filtros.get("turno"), filtros.get("colonia"),
+        sexo=filtros.get("sexo"), experiencia=filtros.get("experiencia"),
+        requiere_ruta=bool(filtros.get("requiere_ruta")),
+        sin_examen=filtros["sin_examen"],
+        sin_desfasada=filtros["sin_desfasada"])
+    context.user_data["ofrezco_result"] = {
+        "filtros": filtros, "recs": recs,
+        "claves": [c for c, _ in recs],
+    }
+    if not recs:
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("🔁 Otra búsqueda", callback_data="menu:ofrezco"),
+             InlineKeyboardButton("🏭 Vacantes", callback_data="vac:list")],
+            [InlineKeyboardButton("🏠 Menú principal", callback_data="menu:main")],
+        ])
+        await query.edit_message_text(
+            "😕 Con esos datos ninguna de las 9 le queda exacta.\n"
+            "No fuerces la cita: guarda sus datos y confirma con Santiago 🙏\n"
+            "Tip: prueba quitando una restricción, por ejemplo la ruta o el examen.",
+            reply_markup=kb)
+        await send_menu_footer(query.message, update.effective_user.id)
+        return ConversationHandler.END
+    await _mostrar_ofrezco_resultado(query.message, context, 0, edit=True)
+    await send_menu_footer(query.message, update.effective_user.id)
     return ConversationHandler.END
 
 
@@ -2123,6 +2346,7 @@ async def cmd_cancelar(update: Update, context: ContextTypes.DEFAULT_TYPE) -> in
     context.user_data.pop("ficha_sugerencia", None)
     context.user_data.pop("ficha_editing", None)
     context.user_data.pop("ofrezco", None)
+    context.user_data.pop("ofrezco_result", None)
     await update.message.reply_text("❌ Cancelado, no guardé nada.")
     if update.effective_chat.type == "private":
         await send_menu_footer(update.message, update.effective_user.id)
@@ -2209,9 +2433,15 @@ def build_handlers():
             REC_EDAD: [
                 CallbackQueryHandler(ofrezco_edad, pattern=r"^ofrezco:edad:"),
                 MessageHandler(filters.TEXT & ~filters.COMMAND, ofrezco_edad)],
+            REC_SEXO: [
+                CallbackQueryHandler(ofrezco_back_callback, pattern=r"^ofrezco:back:"),
+                CallbackQueryHandler(ofrezco_sexo, pattern=r"^ofrezco:sexo:")],
             REC_ESCOLARIDAD: [
                 CallbackQueryHandler(ofrezco_back_callback, pattern=r"^ofrezco:back:"),
                 CallbackQueryHandler(ofrezco_escolaridad, pattern=r"^ofrezco:esc:")],
+            REC_EXPERIENCIA: [
+                CallbackQueryHandler(ofrezco_back_callback, pattern=r"^ofrezco:back:"),
+                CallbackQueryHandler(ofrezco_experiencia, pattern=r"^ofrezco:exp:")],
             REC_TURNO: [
                 CallbackQueryHandler(ofrezco_back_callback, pattern=r"^ofrezco:back:"),
                 CallbackQueryHandler(ofrezco_turno, pattern=r"^ofrezco:turno:")],
@@ -2219,6 +2449,12 @@ def build_handlers():
                 CallbackQueryHandler(ofrezco_back_callback, pattern=r"^ofrezco:back:"),
                 CallbackQueryHandler(ofrezco_colonia, pattern=r"^ofrezco:colonia:"),
                 MessageHandler(filters.TEXT & ~filters.COMMAND, ofrezco_colonia)],
+            REC_RUTA: [
+                CallbackQueryHandler(ofrezco_back_callback, pattern=r"^ofrezco:back:"),
+                CallbackQueryHandler(ofrezco_ruta, pattern=r"^ofrezco:ruta:")],
+            REC_RESTRICCIONES: [
+                CallbackQueryHandler(ofrezco_back_callback, pattern=r"^ofrezco:back:"),
+                CallbackQueryHandler(ofrezco_restricciones, pattern=r"^ofrezco:rest:")],
         },
         fallbacks=[CommandHandler("cancelar", cmd_cancelar)],
         allow_reentry=True,
@@ -2251,6 +2487,7 @@ def build_handlers():
             pattern=r"^(company:[A-Z]+|agency:.+|vac:list)$",
         ),
         CallbackQueryHandler(train_callback, pattern=r"^train:(next:\d+|done)$"),
+        CallbackQueryHandler(ofrezco_ver_callback, pattern=r"^ofrezco:ver:\d+$"),
         reg_conv,
         ficha_conv,
         ofrezco_conv,

@@ -16,9 +16,15 @@ de 2026.
    (NIDEC, DALTILE), Human Element (CEDIS, ASPEN), JS Service (Brembo,
    Indalum), HUNTER7 (Lenovo, ALCO) y Connect.hr (Panduit), con sueldo,
    turno, requisitos, prestaciones, cita y pago al reclutador. Botón
-   «¿Qué empresa le ofrezco?» con 4 preguntas con botones
-   (edad/escolaridad/turno/zona, o escribir edad/colonia exacta) y
-   ficha automática desde cada empresa y desde la recomendación. PCN/PIASA ya no son activas.
+   «¿Qué empresa le ofrezco?» con filtrado exacto de 8 preguntas con
+   botones (edad, sexo, escolaridad, experiencia, turno, zona/colonia,
+   si necesita ruta y restricciones de examen/semana desfasada; o
+   escribir edad/colonia exacta). Muestra la tarjeta completa de la
+   empresa que sí le queda (sueldo, días/turno, prestaciones,
+   requisitos, examen, cita, pago al reclutador, papelería y
+   ruta/punto verificado para su zona), botón «📅 Agendar ficha» con
+   precarga de edad/colonia/puesto, y «Ver otra opción». Sin dato
+   exacto de parada/hora deriva a coordinación, nunca inventa. PCN/PIASA ya no son activas.
 3. **Responde dudas** del equipo (vacantes, sueldos, comisiones) con
    Claude Sonnet 5.5 vía FableAI, usando solo la guía oficial y las
    páginas de vacantes. Si un dato no está en la guía, lo dice y no
