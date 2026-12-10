@@ -302,7 +302,8 @@ async def main():
     check("ficha CEDIS colonia -> EMPRESA", state == H.FICHA_EMPRESA)
     kb = m.markups[-1]
     check("ficha ofrece 9 empresas", kb is not None and len({
-        b.callback_data for row in kb.inline_keyboard for b in row}) == 9)
+        b.callback_data for row in kb.inline_keyboard for b in row
+        if (b.callback_data or "").startswith("ficha:empresa:")}) == 9)
     upd, m = query_update(user, "ficha:empresa:CEDIS")
     state = await H.ficha_empresa_callback(upd, ctx)
     check("ficha empresa CEDIS -> PUESTO", state == H.FICHA_PUESTO)
@@ -876,8 +877,9 @@ async def main():
     check(
         "teclado reclutador trae 6 botones",
         _kb_buttons(_kb) == [
-            "📋 Nueva ficha", "🎓 Capacitación", "🏭 Vacantes",
+            "🏭 Vacantes", "📋 Nueva ficha",
             "🤔 ¿Qué empresa le ofrezco?", "📊 Mi avance", "❓ Ayuda",
+            "🎓 Capacitación",
         ],
     )
     check(
@@ -1042,8 +1044,9 @@ async def main():
             len(_SENT) == 2
             and isinstance(_SENT[1].get("rm"), _RKM)
             and _kb_buttons(_SENT[1]["rm"])[:6] == [
-                "📋 Nueva ficha", "🎓 Capacitación", "🏭 Vacantes",
+                "🏭 Vacantes", "📋 Nueva ficha",
                 "🤔 ¿Qué empresa le ofrezco?", "📊 Mi avance", "❓ Ayuda",
+                "🎓 Capacitación",
             ],
         )
         _SENT.clear()
@@ -1056,7 +1059,7 @@ async def main():
         await _feed(_msg(3, "Ana María López"))
         check(
             "despachador: nombre a mitad de ficha se registra (no se secuestra)",
-            any("2 de 10 · 🎂 Edad" in t for _, t in _texts()),
+            any("2 de 10 · 🎂 ¿Qué edad tiene?" in t for _, t in _texts()),
         )
         _SENT.clear()
         await _feed(_msg(4, "📋 Nueva ficha"))
@@ -1069,7 +1072,7 @@ async def main():
         await _feed(_msg(5, "quiero hacer una ficha"))
         check(
             "despachador: palabra clave a mitad de ficha NO la secuestra",
-            any("La edad debe ser un número" in t for _, t in _texts()),
+            any("La edad va solo con número" in t for _, t in _texts()),
         )
         _SENT.clear()
         await _feed(_msg(6, "/cancelar", entities=[
@@ -1117,7 +1120,7 @@ async def main():
         await _feed(_msg(16, "Nidia"))
         check(
             "despachador: líder muestra la ficha para revisar",
-            any("Revisa la ficha" in t for _, t in _texts()),
+            any("Revisa que todo esté bien" in t for _, t in _texts()),
         )
         _SENT.clear()
         await _feed(_cq(17, "ficha:confirm"))
@@ -1719,6 +1722,70 @@ async def main():
     check("recordatorios no se duplican", _enviados2 == 0)
     _res = H.build_resumen_text(_hoy)
     check("resumen sin fichas hoy no inventa", isinstance(_res, str))
+
+    # 16. Menú simple + Volver/Corregir en ficha + recomendador con botones
+    _menu_labels = [b.text for row in H.main_menu_keyboard().inline_keyboard
+                    for b in row]
+    check("menú simple en orden aprobado", _menu_labels == [
+        "🏭 Vacantes", "📋 Nueva ficha", "🤔 ¿Qué empresa le ofrezco?",
+        "📊 Mi avance", "❓ Ayuda", "🎓 Capacitación"])
+    check("menú sin Registrarme (sigue /registrarme)",
+          not any("Registrarme" in t for t in _menu_labels))
+    # Volver: de edad regresa a nombre sin borrar datos
+    ctx.user_data["ficha"] = {"reclutador": "Mari", "nombre": "Ana López García"}
+    upd, m = query_update(_u444, f"ficha:back:{H.FICHA_NOMBRE}")
+    state = await H.ficha_back_callback(upd, ctx)
+    check("ficha Volver regresa a nombre", state == H.FICHA_NOMBRE)
+    check("ficha Volver trae ejemplo", any("Ejemplo:" in r for r in m.replies))
+    check("ficha Volver no borra nombre",
+          ctx.user_data["ficha"].get("nombre") == "Ana López García")
+    # Corregir un dato desde el resumen
+    ctx.user_data["ficha"] = {
+        "reclutador": "Mari", "nombre": "Ana López García", "edad": "25",
+        "telefono": "8100000000", "colonia": "Pueblo Nuevo, Apodaca",
+        "empresa": "Lenovo", "puesto": "Ayudante General", "fecha": "11/12",
+        "punto": "Pueblo Nuevo, iglesia", "hora": "7:10 a. m.",
+        "lider": "Nidia Ramírez"}
+    upd, m = query_update(_u444, "ficha:corregir")
+    state = await H.ficha_confirm_callback(upd, ctx)
+    check("resumen Corregir abre lista de datos", state == H.FICHA_CORREGIR)
+    upd, m = query_update(_u444, "ficha:edit:telefono")
+    state = await H.ficha_edit_callback(upd, ctx)
+    check("corregir teléfono pide teléfono", state == H.FICHA_TELEFONO)
+    upd, m = msg_update(_u444, "81 9999 8888")
+    state = await H.ficha_telefono(upd, ctx)
+    check("teléfono corregido regresa al resumen", state == H.FICHA_CONFIRMAR)
+    check("teléfono corregido guardado",
+          ctx.user_data["ficha"].get("telefono") == "81 9999 8888")
+    check("resumen trae Confirmar y Corregir", any(
+        "Confirmar y enviar" in (b.text or "")
+        for mk in m.markups if mk for row in getattr(mk, "inline_keyboard", [])
+        for b in row))
+    ctx.user_data.pop("ficha", None)
+    # Recomendador solo con botones: edad, escolaridad, turno, zona
+    upd, m = msg_update(_u444, "/ofrezco")
+    state = await H.ofrezco_start(upd, ctx)
+    check("ofrezco edad con botones", any(
+        (b.callback_data or "").startswith("ofrezco:edad:")
+        for mk in m.markups if mk for row in getattr(mk, "inline_keyboard", [])
+        for b in row))
+    upd, m = query_update(_u444, "ofrezco:edad:50")
+    state = await H.ofrezco_edad(upd, ctx)
+    check("ofrezco edad botón -> escolaridad", state == H.REC_ESCOLARIDAD)
+    upd, m = query_update(_u444, f"ofrezco:back:{H.REC_EDAD}")
+    state = await H.ofrezco_back_callback(upd, ctx)
+    check("ofrezco Volver regresa a edad", state == H.REC_EDAD)
+    upd, m = query_update(_u444, "ofrezco:edad:50")
+    await H.ofrezco_edad(upd, ctx)
+    upd, m = query_update(_u444, "ofrezco:esc:1")
+    await H.ofrezco_escolaridad(upd, ctx)
+    upd, m = query_update(_u444, "ofrezco:turno:fijo")
+    state = await H.ofrezco_turno(upd, ctx)
+    check("ofrezco turno -> colonia con zonas", state == H.REC_COLONIA)
+    upd, m = query_update(_u444, "ofrezco:colonia:Apodaca")
+    state = await H.ofrezco_colonia(upd, ctx)
+    check("ofrezco zona botón recomienda Lenovo",
+          any("Lenovo" in r for r in m.replies))
 
     print()
     if FAILURES:
