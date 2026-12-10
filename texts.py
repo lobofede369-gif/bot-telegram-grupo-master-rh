@@ -6,7 +6,7 @@ Santiago de Grupo Master RH: no aparecen en este archivo ni en ningún texto
 que vea un reclutador.
 
 REGLA DURA 2: rutas y puntos de reclutamiento NO se listan en este
-archivo. Las rutas de las 4 empresas las contesta el bot con los datos
+archivo. Las rutas de las 9 empresas las contesta el bot con los datos
 verificados de routes.py; los puntos se sugieren en la ficha. Los puntos fijos de
 entrevista (AutoZone, agencia HUNTER7, HR Connect) sí se mencionan.
 """
@@ -69,7 +69,7 @@ TRAINING_STEPS: list[dict] = [
             "• INE física.\n"
             "• Que la ruta y el punto de reclutamiento le queden accesibles: "
             "pregúntale dónde vive y si puede llegar al punto. Las rutas "
-            "de las 4 empresas te las contesto aquí mismo cuando me "
+            "de las 9 empresas te las contesto aquí mismo cuando me "
             "preguntes por una colonia o municipio; los puntos de CEDIS "
             "te los sugiero en la ficha. No inventes un punto ni una "
             "hora.\n\n"
@@ -124,8 +124,9 @@ TRAINING_STEPS: list[dict] = [
         "text": (
             "🏷️ Recuérdale por qué agencia va: Human Element (CEDIS/ASPEN), "
             "JS Service (Brembo/Indalum), HUNTER7 (Lenovo/ALCO), Connect.hr "
-            "(Panduit) o Grupo Master RH (NIDEC/DALTILE). DALTILE directo a "
-            "planta: decir que va de parte de Grupo Master."
+            "(Panduit) o Grupo Master RH (NIDEC/DALTILE). DALTILE: citado en "
+            "AutoZone; si llega directo a planta, decir que va de parte de "
+            "Grupo Master."
         ),
     },
     {

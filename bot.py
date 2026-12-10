@@ -34,12 +34,26 @@ logger = logging.getLogger(__name__)
 
 ALLOWED_UPDATES = ["message", "callback_query"]
 
+_HEALTH_LOCK = asyncio.Lock()
+
+
+async def _error_handler(update, context) -> None:
+    """Ningún error de handler tumba el bot ni deja botón girando."""
+    logger.warning("Error en handler: %s", context.error, exc_info=context.error)
+    try:
+        if update is not None and getattr(update, "callback_query", None):
+            await update.callback_query.answer(
+                "😕 Algo falló, toca el botón de nuevo 🙏", show_alert=False)
+    except Exception:
+        pass
+
 
 def build_application() -> Application:
     """Crea la aplicación de python-telegram-bot con todos los handlers."""
     app = Application.builder().token(config.TELEGRAM_BOT_TOKEN).build()
     for handler in build_handlers():
         app.add_handler(handler)
+    app.add_error_handler(_error_handler)
     return app
 
 
@@ -53,18 +67,19 @@ def make_web_app(ptb_app) -> web.Application:
         # resumen nocturno y de los recordatorios de ficha a medias:
         # si toca, se mandan. Si algo falla, /health sigue
         # respondiendo 200 "ok" igual.
-        try:
-            await maybe_send_nightly_resumen(ptb_app.bot)
-        except Exception:
-            logger.warning("Resumen nocturno falló en /health.", exc_info=True)
-        try:
-            await maybe_send_candidato_reminders(ptb_app.bot)
-        except Exception:
-            logger.warning("Recordatorios candidato fallaron en /health.", exc_info=True)
-        try:
-            await maybe_send_ficha_reminders(ptb_app.bot)
-        except Exception:
-            logger.warning("Recordatorios de ficha fallaron en /health.", exc_info=True)
+        # Candado: pings simultáneos no duplican resumen/recordatorios.
+        if not _HEALTH_LOCK.locked():
+            async with _HEALTH_LOCK:
+                for _fn, _nombre in (
+                    (maybe_send_nightly_resumen, "Resumen nocturno"),
+                    (maybe_send_candidato_reminders, "Recordatorios candidato"),
+                    (maybe_send_ficha_reminders, "Recordatorios de ficha"),
+                ):
+                    try:
+                        await _fn(ptb_app.bot)
+                    except Exception:
+                        logger.warning("%s falló en /health.", _nombre,
+                                       exc_info=True)
         return web.Response(text="ok")
 
     async def handle_webhook(request):

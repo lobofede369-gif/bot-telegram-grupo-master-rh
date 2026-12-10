@@ -509,13 +509,16 @@ def build_resumen_text(today=None) -> str:
     """Texto del resumen para Santiago (fecha en Ciudad de México)."""
     if today is None:
         today = datetime.datetime.now(ZoneInfo("America/Mexico_City")).date()
-    return texto_resumen(
+    texto = texto_resumen(
         load_fichas(),
         load_recruiters(),
         load_registered(),
         load_collection("drafts", {}),
         today,
     )
+    if len(texto) > 4000:
+        texto = texto[:3950] + "\n… (resumen recortado, hay más movimiento)"
+    return texto
 
 
 async def cmd_resumen(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -546,7 +549,7 @@ async def _avisar_fin_capacitacion(context, user_id: int) -> bool:
         )
         set_meta(
             f"aviso_capacitacion_{user_id}",
-            datetime.date.today().isoformat(),
+            _hoy_cdmx_iso(),
         )
         return True
     except Exception:
@@ -745,6 +748,7 @@ async def cmd_ayuda(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     await query.answer()
+    _cancel_active_conversations(update)
     if not is_allowed(update.effective_user.id):
         await query.message.reply_text(NOT_REGISTERED_TEXT)
         return
@@ -803,6 +807,10 @@ async def cmd_vacantes(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 async def vacantes_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     await query.answer()
+    if not is_allowed(update.effective_user.id):
+        await query.message.reply_text(NOT_REGISTERED_TEXT)
+        return
+    _cancel_active_conversations(update)
     if query.data == "vac:list":
         await query.edit_message_text(VACANTES_INTRO, reply_markup=companies_keyboard())
         return
@@ -848,7 +856,7 @@ async def cmd_registrar(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     reg[target_id] = {
         "nombre": nombre,
         "username": str(anterior.get("username") or ""),
-        "registrado_en": datetime.date.today().isoformat(),
+        "registrado_en": _hoy_cdmx_iso(),
     }
     save_collection("registered", reg)
     await update.message.reply_text(
@@ -873,6 +881,7 @@ async def _entry_message(update: Update):
 async def reg_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     if update.effective_chat.type != "private":
         return ConversationHandler.END
+    _cancel_active_conversations(update)
     msg = await _entry_message(update)
     if not is_allowed(update.effective_user.id):
         await msg.reply_text(NOT_REGISTERED_TEXT)
@@ -893,7 +902,7 @@ async def reg_nombre(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
             "nombre y apellidos."
         )
         return REG_NOMBRE
-    context.user_data["reg"]["nombre"] = text
+    context.user_data.setdefault("reg", {})["nombre"] = text
     await update.message.reply_text(
         "2️⃣ de 3 · ¿Cuál es tu número de cuenta o CLABE para pagarte? 💳\n"
         "(Solo dígitos, sin espacios.)"
@@ -909,7 +918,7 @@ async def reg_cuenta(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
             "Escríbelo de nuevo, solo números."
         )
         return REG_CUENTA
-    context.user_data["reg"]["cuenta"] = "".join(c for c in text if c.isdigit())
+    context.user_data.setdefault("reg", {})["cuenta"] = "".join(c for c in text if c.isdigit())
     await update.message.reply_text("3️⃣ de 3 · ¿En qué ciudad vives actualmente? 📍")
     return REG_CIUDAD
 
@@ -921,7 +930,7 @@ async def reg_ciudad(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
             "🤔 No te entendí. ¿En qué ciudad vives? Por ejemplo: Apodaca."
         )
         return REG_CIUDAD
-    context.user_data["reg"]["ciudad"] = text
+    context.user_data.setdefault("reg", {})["ciudad"] = text
     reg = context.user_data["reg"]
     keyboard = InlineKeyboardMarkup(
         [
@@ -963,6 +972,10 @@ async def reg_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYP
         return ConversationHandler.END
     # confirm
     reg = context.user_data.get("reg", {})
+    if not reg.get("nombre") or not reg.get("cuenta"):
+        await query.edit_message_text(
+            "🙂 Ese registro ya venció. Usa /registrarme para hacerlo de nuevo.")
+        return ConversationHandler.END
     recs = load_recruiters()
     # Se fusiona con el registro que ya tenía: re-registrarse para
     # cambiar la CLABE borraba el avance de la capacitación
@@ -971,7 +984,7 @@ async def reg_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYP
         **(recs.get(str(user.id)) or {}),
         **reg,
         "username": user.username or "",
-        "registrado_en": datetime.date.today().isoformat(),
+        "registrado_en": _hoy_cdmx_iso(),
     }
     save_recruiters(recs)
     registered = load_registered()
@@ -1069,7 +1082,7 @@ async def train_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         # avanza la capacitación ni avisa a Santiago.
         await query.edit_message_text(NOT_REGISTERED_TEXT)
         return
-    if parts[1] == "done":
+    if len(parts) > 1 and parts[1] == "done":
         recs = load_recruiters()
         rec = recs.get(str(user.id), {})
         # Aviso a Santiago una sola vez: si ya estaba completa o ya se
@@ -1099,7 +1112,11 @@ async def train_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
     # Un botón viejo o manipulado con un paso fuera de rango no debe
     # romper el handler: se limita al último paso.
-    step = max(0, min(int(parts[2]), len(TRAINING_STEPS) - 1))
+    try:
+        step = int(parts[2])
+    except (IndexError, ValueError):
+        step = 0
+    step = max(0, min(step, len(TRAINING_STEPS) - 1))
     set_training_step(user.id, step)
     await query.edit_message_text(
         training_text(step), reply_markup=training_keyboard(step)
@@ -1109,6 +1126,11 @@ async def train_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 # ---------------------------------------------------------------------------
 # Ficha de candidato (/ficha) — la llena el RECLUTADOR, no el candidato.
 # ---------------------------------------------------------------------------
+def _ficha(context) -> dict:
+    """Ficha en curso; nunca KeyError con botones viejos tras cancelar."""
+    return context.user_data.setdefault("ficha", {})
+
+
 def _save_ficha_draft(update, context) -> None:
     """Guarda el borrador de la ficha (corto plazo) tras cada dato."""
     ficha = context.user_data.get("ficha")
@@ -1214,6 +1236,12 @@ async def ficha_back_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         target = int(query.data.split(":")[2])
     except (IndexError, ValueError):
         target = FICHA_NOMBRE
+    if target not in (FICHA_NOMBRE, FICHA_EDAD, FICHA_TELEFONO,
+                      FICHA_COLONIA, FICHA_EMPRESA, FICHA_PUESTO,
+                      FICHA_FECHA, FICHA_HORA, FICHA_PUNTO,
+                      FICHA_HORA_MANUAL, FICHA_LIDER, FICHA_CONFIRMAR):
+        target = FICHA_NOMBRE
+    context.user_data.setdefault("ficha", {})
     context.user_data.pop("ficha_editing", None)
     return await _prompt_ficha_step(query.message, context, target)
 
@@ -1248,7 +1276,7 @@ def _clave_empresa(ficha) -> str:
 
 async def _pedir_punto_y_hora(msg, context) -> int:
     """Tras la fecha: sugiere punto+hora según empresa/colonia."""
-    ficha = context.user_data["ficha"]
+    ficha = _ficha(context)
     clave = _clave_empresa(ficha)
     sug = suggest_point(clave, ficha.get("colonia") or "")
     if sug:
@@ -1287,7 +1315,7 @@ async def _pedir_hora(msg, context=None) -> int:
 
 
 async def _pedir_punto(msg, context) -> int:
-    ficha = context.user_data["ficha"]
+    ficha = _ficha(context)
     clave = _clave_empresa(ficha)
     e = EMPRESAS.get(clave, {})
     punto = e.get("cita_punto")
@@ -1322,7 +1350,7 @@ def _confirm_keyboard() -> InlineKeyboardMarkup:
 async def _resume_ficha(msg, update, context) -> int:
     """Retoma el borrador de ficha donde iba, sin volver a pedir los
     datos ya dados. Devuelve el estado en el que queda la conversación."""
-    ficha = context.user_data["ficha"]
+    ficha = _ficha(context)
     resumen = draft_summary(ficha)
     if resumen:
         await msg.reply_text(f"👋 Seguimos donde ibas. Ya tengo: {resumen}.")
@@ -1355,6 +1383,7 @@ async def _resume_ficha(msg, update, context) -> int:
 async def ficha_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     if update.effective_chat.type != "private":
         return ConversationHandler.END
+    _cancel_active_conversations(update)
     msg = await _entry_message(update)
     if not is_allowed(update.effective_user.id):
         await msg.reply_text(NOT_REGISTERED_TEXT)
@@ -1427,7 +1456,7 @@ async def ficha_nombre(update: Update, context: ContextTypes.DEFAULT_TYPE) -> in
             "Ejemplo: María López García"
         )
         return FICHA_NOMBRE
-    context.user_data["ficha"]["nombre"] = text
+    _ficha(context)["nombre"] = text
     _save_ficha_draft(update, context)
     done = await _finish_edit(update.message, update, context)
     if done is not None:
@@ -1444,7 +1473,7 @@ async def ficha_edad(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
             "🙂 La edad va solo con número, entre 18 y 70.\nEjemplo: 25",
             reply_markup=_back_keyboard(FICHA_EDAD))
         return FICHA_EDAD
-    context.user_data["ficha"]["edad"] = "".join(c for c in text if c.isdigit())
+    _ficha(context)["edad"] = "".join(c for c in text if c.isdigit())
     _save_ficha_draft(update, context)
     done = await _finish_edit(update.message, update, context)
     if done is not None:
@@ -1460,7 +1489,7 @@ async def ficha_telefono(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             "Ejemplo: 81 1234 5678",
             reply_markup=_back_keyboard(FICHA_TELEFONO))
         return FICHA_TELEFONO
-    context.user_data["ficha"]["telefono"] = text
+    _ficha(context)["telefono"] = text
     _save_ficha_draft(update, context)
     done = await _finish_edit(update.message, update, context)
     if done is not None:
@@ -1480,7 +1509,7 @@ async def ficha_colonia(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
             "🙂 Me falta la colonia.\nEjemplo: Pueblo Nuevo, Apodaca",
             reply_markup=_back_keyboard(FICHA_COLONIA))
         return FICHA_COLONIA
-    context.user_data["ficha"]["colonia"] = text
+    _ficha(context)["colonia"] = text
     _save_ficha_draft(update, context)
     if context.user_data.get("ficha_editing") == "colonia":
         # La colonia cambió: el punto sugerido puede ser otro.
@@ -1515,7 +1544,11 @@ async def ficha_empresa_callback(update: Update, context: ContextTypes.DEFAULT_T
         )
         return FICHA_EMPRESA
     nombre, puestos = entrada
-    context.user_data["ficha"]["empresa"] = nombre
+    if context.user_data.get("ficha_editing") == "empresa":
+        _ficha(context).pop("punto", None)
+        _ficha(context).pop("hora", None)
+        context.user_data.pop("ficha_sugerencia", None)
+    _ficha(context)["empresa"] = nombre
     _save_ficha_draft(update, context)
     await query.edit_message_text(
         f"🏭 Empresa: {nombre}\n\n6 de 10 · 💼 ¿Qué puesto? Toca uno 👇",
@@ -1542,7 +1575,7 @@ async def ficha_puesto_callback(update: Update, context: ContextTypes.DEFAULT_TY
             reply_markup=_puesto_keyboard(empresa),
         )
         return FICHA_PUESTO
-    context.user_data["ficha"]["puesto"] = puesto
+    _ficha(context)["puesto"] = puesto
     _save_ficha_draft(update, context)
     if context.user_data.get("ficha_editing") in ("puesto", "empresa"):
         done = await _finish_edit(query.message, update, context)
@@ -1562,7 +1595,14 @@ async def ficha_fecha(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
             "🙂 La fecha va día/mes.\nEjemplo: 05/12",
             reply_markup=_back_keyboard(FICHA_FECHA))
         return FICHA_FECHA
-    context.user_data["ficha"]["fecha"] = text
+    _hoy = datetime.datetime.now(TZ_CDMX).date()
+    _f = _fecha_ficha(text, _hoy)
+    if _f is not None and _f < _hoy:
+        await update.message.reply_text(
+            "🙂 Esa fecha ya pasó. Dame la fecha de la cita, día/mes.\nEjemplo: 05/12",
+            reply_markup=_back_keyboard(FICHA_FECHA))
+        return FICHA_FECHA
+    _ficha(context)["fecha"] = text
     _save_ficha_draft(update, context)
     done = await _finish_edit(update.message, update, context)
     if done is not None:
@@ -1574,7 +1614,7 @@ async def ficha_hora_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     query = update.callback_query
     await query.answer()
     hora = query.data.split(":", 2)[2]
-    context.user_data["ficha"]["hora"] = hora + " a. m."
+    _ficha(context)["hora"] = hora + " a. m."
     _save_ficha_draft(update, context)
     if context.user_data.get("ficha_editing") == "hora":
         done = await _finish_edit(query.message, update, context)
@@ -1587,7 +1627,7 @@ async def ficha_punto_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     query = update.callback_query
     await query.answer()
     action = query.data.split(":")[2]
-    ficha = context.user_data["ficha"]
+    ficha = _ficha(context)
     clave = _clave_empresa(ficha)
     if action == "confirm":
         sug = context.user_data.get("ficha_sugerencia") or suggest_point(
@@ -1626,7 +1666,7 @@ async def ficha_punto_callback(update: Update, context: ContextTypes.DEFAULT_TYP
 
 async def ficha_punto_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     text = (update.message.text or "").strip()
-    ficha = context.user_data["ficha"]
+    ficha = _ficha(context)
     if len(text) < 3:
         await update.message.reply_text(
             "🙂 Me falta el punto exacto.\nEjemplo: OXXO de la rotonda",
@@ -1661,7 +1701,7 @@ async def ficha_hora_manual(update: Update, context: ContextTypes.DEFAULT_TYPE) 
             "🙂 La hora va así: 9:30",
             reply_markup=_back_keyboard(FICHA_HORA_MANUAL))
         return FICHA_HORA_MANUAL
-    context.user_data["ficha"]["hora"] = hora
+    _ficha(context)["hora"] = hora
     _save_ficha_draft(update, context)
     if context.user_data.get("ficha_editing") in ("hora", "punto", "colonia"):
         done = await _finish_edit(update.message, update, context)
@@ -1672,7 +1712,7 @@ async def ficha_hora_manual(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 
 async def ficha_lider(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     text = (update.message.text or "").strip()
-    context.user_data["ficha"]["lider"] = "" if text.lower() == "no" else text
+    _ficha(context)["lider"] = "" if text.lower() == "no" else text
     _save_ficha_draft(update, context)
     done = await _finish_edit(update.message, update, context)
     if done is not None:
@@ -1697,6 +1737,10 @@ _FICHA_EDIT_FIELDS = [
 
 async def ficha_corregir_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
+    try:
+        await query.answer()
+    except Exception:
+        pass
     rows = [
         [InlineKeyboardButton(label, callback_data=f"ficha:edit:{field}")]
         for field, label, _state in _FICHA_EDIT_FIELDS
@@ -1796,7 +1840,7 @@ async def _enviar_ficha(query, update, context, ficha) -> None:
     fichas.append(
         {
             **context.user_data.get("ficha", {}),
-            "enviado_en": datetime.datetime.now().isoformat(timespec="seconds"),
+            "enviado_en": datetime.datetime.now(TZ_CDMX).isoformat(timespec="seconds"),
             "telegram_id": update.effective_user.id,
         }
     )
@@ -1953,6 +1997,7 @@ async def _ofrezco_prompt(msg, state: int, edit: bool = False) -> int:
 async def ofrezco_start(update, context) -> int:
     if update.effective_chat.type != "private":
         return ConversationHandler.END
+    _cancel_active_conversations(update)
     msg = await _entry_message(update)
     if not is_allowed(update.effective_user.id):
         await msg.reply_text(NOT_REGISTERED_TEXT)
@@ -2016,6 +2061,8 @@ async def ofrezco_back_callback(update, context) -> int:
     try:
         target = int(query.data.split(":")[2])
     except (IndexError, ValueError):
+        target = REC_EDAD
+    if target not in range(REC_EDAD, REC_RESTRICCIONES + 1):
         target = REC_EDAD
     return await _ofrezco_prompt(query.message, target, edit=True)
 
@@ -2186,7 +2233,15 @@ def _fecha_ficha(fecha_str, today):
         anio = int(partes[2]) if len(partes) > 2 else today.year
         if anio < 100:
             anio += 2000
-        fecha = datetime.date(anio, mes, dia)
+        try:
+            fecha = datetime.date(anio, mes, dia)
+        except ValueError:
+            if len(partes) <= 2 and mes == 2 and dia == 29:
+                # 29/02 sin año: próximo año bisiesto.
+                anio += 4 - (anio % 4 or 4) if anio % 4 else 0
+                fecha = datetime.date(anio, mes, dia)
+            else:
+                raise
     except (ValueError, IndexError, TypeError):
         return None
     if len(partes) <= 2 and (today - fecha).days > 180:
@@ -2230,7 +2285,8 @@ async def maybe_send_candidato_reminders(bot, now=None) -> int:
                          "sin día 2 no hay pago en garantía de 2 días.")
             if not tipo:
                 continue
-            clave = f"recordatorio_{tipo}_{uid}_{ficha.get('telefono','')}_{fecha.isoformat()}"
+            clave = (f"recordatorio_{tipo}_{uid}_{ficha.get('telefono','')}_"
+                     f"{ficha.get('empresa','')}_{fecha.isoformat()}")
             if get_meta(clave):
                 continue
             try:
@@ -2255,14 +2311,14 @@ async def qa_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_allowed(user.id):
         await update.message.reply_text(NOT_REGISTERED_TEXT)
         return
+    question = (update.message.text or "").strip()
+    if not question:
+        return
     now = time.monotonic()
     last = context.user_data.get("qa_last", 0)
     if now - last < QA_COOLDOWN_SECONDS:
         return
     context.user_data["qa_last"] = now
-    question = (update.message.text or "").strip()
-    if not question:
-        return
     # Preguntas de avance/dinero: respuesta determinista con sus fichas
     # guardadas, sin pasar por la IA.
     if es_pregunta_avance(question):
@@ -2353,6 +2409,17 @@ async def cmd_cancelar(update: Update, context: ContextTypes.DEFAULT_TYPE) -> in
     if update.effective_chat.type == "private":
         await send_menu_footer(update.message, update.effective_user.id)
     return ConversationHandler.END
+
+
+async def callback_vencido(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Botón viejo o en estado equivocado: siempre responder, nunca
+    dejar el botón girando en silencio."""
+    query = update.callback_query
+    try:
+        await query.answer("🙂 Ese botón ya venció, usa el menú de abajo 👇",
+                           show_alert=False)
+    except Exception:
+        pass
 
 
 def build_handlers():
@@ -2493,6 +2560,7 @@ def build_handlers():
         reg_conv,
         ficha_conv,
         ofrezco_conv,
+        CallbackQueryHandler(callback_vencido),
         # Texto libre en privado: intenciones por palabras, o preguntas a la IA.
         # Va después de las conversaciones: un texto a mitad de ficha o
         # registro se lo come la conversación como dato, nunca el router.

@@ -59,4 +59,10 @@ async def ask(question: str) -> str:
         resp = await client.post(url, json=payload, headers=headers)
         resp.raise_for_status()
         data = resp.json()
-    return data["choices"][0]["message"]["content"].strip()
+    try:
+        contenido = data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        contenido = None
+    if not contenido or not str(contenido).strip():
+        raise ValueError("Respuesta vacía del modelo")
+    return str(contenido).strip()[:4000]

@@ -92,7 +92,9 @@ def load_json(path: str, default):
 
 
 def save_json(path: str, data) -> None:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    carpeta = os.path.dirname(path)
+    if carpeta:
+        os.makedirs(carpeta, exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
@@ -230,6 +232,15 @@ class SupabaseBackend:
             self._clean_row(table, {pk: uid, **rec})
             for uid, rec in (data or {}).items()
         ]
+        # Borrar los que ya no están: sin esto, un reclutador quitado
+        # de la allowlist resucitaba desde Supabase en la próxima carga.
+        if data:
+            keep = ",".join(str(uid) for uid in data.keys()
+                            if str(uid).replace("-", "").isalnum())
+            if keep:
+                self._delete(table, f"{pk}=not.in.({keep})")
+        else:
+            self._delete(table, f"{pk}=not.is.null")
         self._upsert(table, rows, pk)
 
 
@@ -278,7 +289,9 @@ def load_collection(name: str, default=None, backend=None):
     local también está vacío).
     """
     if default is None:
-        default = _COLLECTION_DEFAULTS[name]
+        # Copia: el default compartido no debe mutarse por el caller.
+        import copy as _copy
+        default = _copy.deepcopy(_COLLECTION_DEFAULTS[name])
     with _STORE_LOCK:
         try:
             result = (backend or get_backend()).load(name)
@@ -324,7 +337,11 @@ def save_collection(name: str, data, backend=None) -> None:
                 name,
                 exc_info=True,
             )
-            _fallback().save(name, data)
+            try:
+                _fallback().save(name, data)
+            except Exception:
+                logger.warning("También falló el JSON local al guardar %s.",
+                               name, exc_info=True)
             return
         if not isinstance(active, LocalBackend):
             try:

@@ -1,4 +1,4 @@
-"""Rutas de transporte verificadas para las 4 empresas — Q&A de rutas.
+"""Rutas de transporte verificadas para las 9 empresas — Q&A de rutas.
 
 Este es el ÚNICO módulo que contiene rutas, paradas y horas de
 transporte. Lo usa el Q&A (handlers.qa_text) para contestar preguntas
@@ -115,11 +115,13 @@ def detectar_empresa(texto: str) -> str | None:
     t = normalizar(texto)
     encontradas = [
         nombre for nombre, claves in _EMPRESAS.items()
-        if any(c in t for c in claves)
+        if any(re.search(r"\b" + re.escape(c) + r"\b", t) for c in claves)
     ]
     if len(encontradas) == 1:
         return encontradas[0]
-    if not encontradas and any(c in t for c in _SORIANA_CEDIS):
+    if (not encontradas and "soriana transportes" not in t
+            and any(re.search(r"\b" + re.escape(c) + r"\b", t)
+                    for c in _SORIANA_CEDIS)):
         return "CEDIS"
     return None
 
@@ -1052,10 +1054,10 @@ RUTAS_GENERICAS = {
                 "San Roque, San Bernabé, Palmas, Santa Elena y Santa Isabel. "
                 "Llegada 5:45 / 13:45 / 22:15. El candidato se va en transporte "
                 "a la entrevista, parada oficial 10 min antes."),
-    "ALCO": ("ALCO tiene transporte: Real de Palmas, Portal de Alcalá, Vendanova, "
-             "Paseo del Roble-Portal de Salinas, Real del Sol-Ruiseñores y Bella "
-             "Vista-Santa Lucía. Llegadas aprox. 6:45 / 14:45 / 22:45. Puede "
-             "usarlo para entrevista; confirma punto y hora con coordinación."),
+    "ALCO": ("ALCO tiene transporte: Real de Palmas, Apoyo Palmas-Portales, "
+             "Portales y Salinas Alternativa. Llegada a planta 6:45 / 14:45 / "
+             "22:45. Puede usarlo para entrevista; confirma punto y hora con "
+             "coordinación."),
     "PANDUIT": ("Panduit transporte gratis. Planta 3: Villas Regina, Santa Isabel, "
                 "Villas de Alcalá, Pablo Livas, Rómulo Garza, Bosques de San "
                 "Miguel, Santo Domingo, Santa María y Valle de Santa Elena. "
@@ -1110,6 +1112,15 @@ def texto_ruta(empresa: str, texto: str) -> str:
         base = "🚌 " + RUTAS_GENERICAS[empresa]
         if empresa == "DALTILE":
             return base
+        # Cobertura por zona verificada (companies.zonas_ruta): si la
+        # colonia es de una zona sin ruta de esta empresa, no listar
+        # rutas como si aplicaran ahí.
+        from companies import EMPRESAS, zona_de_colonia
+        zona = zona_de_colonia(texto)
+        if zona and zona not in EMPRESAS[empresa].get("zonas_ruta", set()):
+            return ("🚌 No tengo ruta verificada de "
+                    f"{EMPRESAS[empresa]['nombre']} para esa zona. "
+                    "Se confirma con Santiago antes de citar; no inventes parada.")
         if any(c in t for c in _COLONIAS_CONOCIDAS):
             return (base + "\nLa parada y hora exactas para esa colonia se "
                     "confirman con coordinación/Santiago antes de citar: "

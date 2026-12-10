@@ -40,7 +40,7 @@ EMPRESAS = {
                            "Materialista", "Corte"],
                   pago=500, garantia="2 días", pago_dia="domingo",
                   cita_punto="Punto Human Element / oficina Apodaca Centro",
-                  cita_horas=["7:00"],
+                  cita_horas=["7:00", "8:00", "9:00", "10:00"],
                   edad=(18, 99), sexo="ambos", escolaridad=2,
                   experiencia=False, fijo_dia=False),
     "BREMBO": dict(nombre="Brembo Caliper", agencia="JS Service",
@@ -120,7 +120,8 @@ PAGO_POR_NOMBRE = {v["nombre"]: v["pago"] for v in EMPRESAS.values()}
 _FILTRO = {
     "CEDIS": dict(examen="medico_sin_ayuno", desfasada=False,
                   zonas_ruta={"apodaca", "cienega", "salinas", "el_carmen",
-                              "zuazua", "guadalupe", "monterrey", "escobedo"}),
+                              "zuazua", "guadalupe", "monterrey", "escobedo",
+                              "san_nicolas"}),
     "ASPEN": dict(examen="ayuno", desfasada=True,
                   zonas_ruta={"apodaca", "juarez", "pesqueria", "cienega",
                               "zuazua", "cadereyta"}),
@@ -128,17 +129,18 @@ _FILTRO = {
                    zonas_ruta={"escobedo", "apodaca", "zuazua", "cienega",
                                "salinas", "el_carmen"}),
     "INDALUM": dict(examen="ayuno", desfasada=False,
-                    zonas_ruta={"san_nicolas", "apodaca", "juarez", "zuazua",
+                    zonas_ruta={"apodaca", "juarez", "zuazua",
                                 "monterrey"}),
     "LENOVO": dict(examen="vista", desfasada=True,
                    zonas_ruta={"apodaca", "juarez", "zuazua", "pesqueria",
                                "cienega", "monterrey", "guadalupe",
-                               "san_nicolas"}),
+                               "san_nicolas", "cadereyta"}),
     "ALCO": dict(examen="sin_examen", desfasada=True,
                  zonas_ruta={"cienega", "zuazua", "salinas"}),
     "PANDUIT": dict(examen="ayuno", desfasada=True,
                     zonas_ruta={"apodaca", "juarez", "zuazua", "pesqueria",
-                                "guadalupe", "monterrey", "cienega"}),
+                                "guadalupe", "monterrey", "cienega",
+                                "san_nicolas"}),
     "NIDEC": dict(examen="ayuno", desfasada=True,
                   zonas_ruta={"apodaca", "zuazua"}),
     "DALTILE": dict(examen="ayuno", desfasada=False, zonas_ruta=set()),
@@ -195,7 +197,9 @@ def zona_de_colonia(colonia):
 def puesto_sugerido(clave, experiencia=None, turno=None):
     """Puesto que aplica según el filtro (Panduit P2/P3), o None."""
     if clave == "PANDUIT":
-        if turno == "fijo" or experiencia == "ensamble":
+        # Planta 2 es fijo lun-jue: solo si pidió fijo. Con rotativo
+        # va Planta 3 aunque tenga ensamble.
+        if turno == "fijo":
             return "Ayudante General Planta 2"
         return "Ayudante General Planta 3"
     return None
@@ -230,6 +234,10 @@ def recomendar(edad, escolaridad, turno, colonia, sexo=None,
         # exige 6 meses de ensamble, Planta 3 acepta sin experiencia.
         if experiencia == "sin" and e["experiencia"]:
             continue
+        if turno == "12h" and clave not in ("NIDEC", "INDALUM"):
+            continue
+        if turno == "rotativo" and clave == "LENOVO":
+            continue  # Lenovo solo fijo de día, no rota
         if turno == "fijo":
             if clave == "PANDUIT":
                 if experiencia != "ensamble":
@@ -243,6 +251,10 @@ def recomendar(edad, escolaridad, turno, colonia, sexo=None,
         if requiere_ruta and zona and zona not in e["zonas_ruta"]:
             continue
         s, m = 0, []
+        if turno == "12h" and clave not in ("NIDEC", "INDALUM"):
+            continue
+        if turno == "rotativo" and clave == "LENOVO":
+            continue  # Lenovo solo fijo de día, no rota
         if turno == "fijo":
             s += 4
             m.append("☀️ turno fijo de día" if e["fijo_dia"]
