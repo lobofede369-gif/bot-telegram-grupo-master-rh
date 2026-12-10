@@ -1689,16 +1689,37 @@ async def main():
     check("ofrezco inicia en EDAD", state == H.REC_EDAD)
     upd, m = msg_update(_u444, "34")
     state = await H.ofrezco_edad(upd, ctx)
+    check("ofrezco edad -> sexo", state == H.REC_SEXO)
+    upd, m = query_update(_u444, "ofrezco:sexo:hombre")
+    state = await H.ofrezco_sexo(upd, ctx)
     upd, m = query_update(_u444, "ofrezco:esc:1")
     state = await H.ofrezco_escolaridad(upd, ctx)
+    check("ofrezco escolaridad -> experiencia", state == H.REC_EXPERIENCIA)
+    upd, m = query_update(_u444, "ofrezco:exp:sin")
+    state = await H.ofrezco_experiencia(upd, ctx)
     upd, m = query_update(_u444, "ofrezco:turno:fijo")
     state = await H.ofrezco_turno(upd, ctx)
     upd, m = msg_update(_u444, "Félix U. Gómez, Monterrey")
     state = await H.ofrezco_colonia(upd, ctx)
-    check("ofrezco fijo primaria recomienda Lenovo", any("Lenovo" in r for r in m.replies))
+    check("ofrezco colonia -> ruta", state == H.REC_RUTA)
+    upd, m = query_update(_u444, "ofrezco:ruta:si")
+    state = await H.ofrezco_ruta(upd, ctx)
+    upd, m = query_update(_u444, "ofrezco:rest:ninguna")
+    state = await H.ofrezco_restricciones(upd, ctx)
+    _todo = " ".join(m.replies + m.edits)
+    check("ofrezco fijo primaria recomienda Lenovo", "Lenovo" in _todo)
+    check("ofrezco tarjeta completa sueldo y prestaciones",
+          "$343.47" in _todo and "Fondo 13%" in _todo and "TU PAGO: $500" in _todo)
+    check("ofrezco botón Agendar ficha", any(
+        "Agendar ficha" in (b.text or "")
+        for mk in m.markups if mk for row in getattr(mk, "inline_keyboard", [])
+        for b in row))
     upd, m = query_update(_u444, "fichaauto:LENOVO")
     state = await H.ficha_start(upd, ctx)
     check("ficha automática Lenovo preset", ctx.user_data["ficha"].get("empresa") == "Lenovo")
+    check("agendar precarga edad y colonia del filtro",
+          ctx.user_data["ficha"].get("edad") == "34"
+          and "Félix" in (ctx.user_data["ficha"].get("colonia") or ""))
     upd, m = msg_update(_u444, "/cancelar")
     await H.cmd_cancelar(upd, ctx)
     # Recordatorios noche anterior / día 2 (fecha relativa a hoy CDMX)
@@ -1771,21 +1792,90 @@ async def main():
         for b in row))
     upd, m = query_update(_u444, "ofrezco:edad:50")
     state = await H.ofrezco_edad(upd, ctx)
-    check("ofrezco edad botón -> escolaridad", state == H.REC_ESCOLARIDAD)
+    check("ofrezco edad botón -> sexo", state == H.REC_SEXO)
     upd, m = query_update(_u444, f"ofrezco:back:{H.REC_EDAD}")
     state = await H.ofrezco_back_callback(upd, ctx)
     check("ofrezco Volver regresa a edad", state == H.REC_EDAD)
     upd, m = query_update(_u444, "ofrezco:edad:50")
     await H.ofrezco_edad(upd, ctx)
+    upd, m = query_update(_u444, "ofrezco:sexo:mujer")
+    await H.ofrezco_sexo(upd, ctx)
     upd, m = query_update(_u444, "ofrezco:esc:1")
     await H.ofrezco_escolaridad(upd, ctx)
+    upd, m = query_update(_u444, "ofrezco:exp:sin")
+    await H.ofrezco_experiencia(upd, ctx)
     upd, m = query_update(_u444, "ofrezco:turno:fijo")
     state = await H.ofrezco_turno(upd, ctx)
     check("ofrezco turno -> colonia con zonas", state == H.REC_COLONIA)
     upd, m = query_update(_u444, "ofrezco:colonia:Apodaca")
     state = await H.ofrezco_colonia(upd, ctx)
+    upd, m = query_update(_u444, "ofrezco:ruta:si")
+    await H.ofrezco_ruta(upd, ctx)
+    upd, m = query_update(_u444, "ofrezco:rest:ninguna")
+    state = await H.ofrezco_restricciones(upd, ctx)
     check("ofrezco zona botón recomienda Lenovo",
-          any("Lenovo" in r for r in m.replies))
+          any("Lenovo" in r for r in m.replies + m.edits))
+
+    # 17. Filtrado exacto: ejemplos Santiago
+    from companies import recomendar as _rec
+    _r = _rec(30, 1, "fijo", "Ciénega", sexo="mujer", experiencia="sin",
+              requiere_ruta=True)
+    check("ejemplo turno fijo ruta Ciénega primaria = Lenovo",
+          [c for c, _ in _r] == ["LENOVO"])
+    _r = _rec(30, 2, "fijo", "Villas de Carrizalejo, Ciénega",
+              experiencia="ensamble", requiere_ruta=True)
+    check("ejemplo fijo Ciénega ensamble = Panduit P2 y Lenovo",
+          [c for c, _ in _r] == ["PANDUIT", "LENOVO"])
+    _r = _rec(30, 2, "fijo", "Ciénega", experiencia="sin", requiere_ruta=True)
+    check("fijo sin ensamble no ofrece Panduit P2",
+          "PANDUIT" not in [c for c, _ in _r])
+    _r = _rec(40, 1, "cualquiera", "Ciénega", experiencia="sin",
+              requiere_ruta=True, sin_examen=True)
+    check("sin examen médico = ALCO/Lenovo vista",
+          set(c for c, _ in _r) == {"ALCO", "LENOVO"})
+    _r = _rec(25, 2, "rotativo", "Apodaca", sexo="mujer", experiencia="sin",
+              sin_desfasada=True)
+    check("sin desfasada mujer excluye hombres y desfasadas",
+          set(c for c, _ in _r) == {"CEDIS", "DALTILE"})
+    _r = _rec(25, 1, "rotativo", "Escobedo", sexo="hombre",
+              experiencia="fabrica", requiere_ruta=True)
+    check("hombre fábrica Escobedo incluye Brembo",
+          "BREMBO" in [c for c, _ in _r])
+    _r = _rec(25, 1, "rotativo", "Escobedo", sexo="mujer",
+              experiencia="fabrica", requiere_ruta=True)
+    check("mujer nunca Brembo/Indalum",
+          not ({"BREMBO", "INDALUM"} & set(c for c, _ in _r)))
+    # Flujo completo ejemplo Ciénega + Ver otra opción + Agendar Panduit
+    upd, m = msg_update(_u444, "/ofrezco")
+    await H.ofrezco_start(upd, ctx)
+    upd, m = msg_update(_u444, "30")
+    await H.ofrezco_edad(upd, ctx)
+    for _data, _fn in [("ofrezco:sexo:hombre", H.ofrezco_sexo),
+                       ("ofrezco:esc:2", H.ofrezco_escolaridad),
+                       ("ofrezco:exp:ensamble", H.ofrezco_experiencia),
+                       ("ofrezco:turno:fijo", H.ofrezco_turno)]:
+        upd, m = query_update(_u444, _data)
+        await _fn(upd, ctx)
+    upd, m = msg_update(_u444, "Villas de Carrizalejo, Ciénega")
+    await H.ofrezco_colonia(upd, ctx)
+    upd, m = query_update(_u444, "ofrezco:ruta:si")
+    await H.ofrezco_ruta(upd, ctx)
+    upd, m = query_update(_u444, "ofrezco:rest:ninguna")
+    await H.ofrezco_restricciones(upd, ctx)
+    _todo = " ".join(m.replies + m.edits)
+    check("flujo Ciénega muestra Panduit completo",
+          "Panduit" in _todo and "$417" in _todo and "Plaza Carrizalejo" in _todo)
+    upd, m = query_update(_u444, "ofrezco:ver:1")
+    await H.ofrezco_ver_callback(upd, ctx)
+    check("ver otra opción muestra Lenovo Ciénega-Ara",
+          any("Lenovo" in r and "Ciénega-Ara" in r for r in m.edits))
+    upd, m = query_update(_u444, "fichaauto:PANDUIT")
+    state = await H.ficha_start(upd, ctx)
+    check("agendar Panduit precarga Planta 2 y colonia",
+          ctx.user_data["ficha"].get("puesto") == "Ayudante General Planta 2"
+          and "Carrizalejo" in (ctx.user_data["ficha"].get("colonia") or ""))
+    upd, m = msg_update(_u444, "/cancelar")
+    await H.cmd_cancelar(upd, ctx)
 
     print()
     if FAILURES:
